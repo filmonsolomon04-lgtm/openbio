@@ -15,7 +15,7 @@ import { decode64 } from "@/utils/base64"
 import { same } from "@/utils/same"
 import { createScrollPersistence, type SessionScroll } from "./layout-scroll"
 import { createPathHelpers } from "./file/path"
-import type { ProjectAvatarVariant } from "@opencode-ai/ui/v2/project-avatar-v2"
+import { PROJECT_AVATAR_VARIANTS, type ProjectAvatarVariant } from "@opencode-ai/ui/v2/project-avatar-v2"
 import { migrateLegacySessionStateKeys, ServerScope, SessionStateKey } from "@/utils/server-scope"
 import { createSessionKeyReader, ensureSessionKey, pruneSessionKeys } from "./layout-helpers"
 import { requireServerKey } from "@/utils/session-route"
@@ -34,20 +34,41 @@ const DEFAULT_TERMINAL_HEIGHT = 280
 const DEFAULT_REVIEW_PANEL_OPENED = false
 export type AvatarColorKey = (typeof AVATAR_COLOR_KEYS)[number]
 
-export function getAvatarColors(key?: string) {
+const VIVID_AVATAR_VARIANTS = PROJECT_AVATAR_VARIANTS.filter(
+  (variant): variant is Exclude<ProjectAvatarVariant, "gray"> => variant !== "gray",
+)
+
+function avatarVariantFromSeed(seed: string): Exclude<ProjectAvatarVariant, "gray"> {
+  let hash = 2166136261
+  for (const character of seed) {
+    hash ^= character.codePointAt(0) ?? 0
+    hash = Math.imul(hash, 16777619)
+  }
+  return VIVID_AVATAR_VARIANTS[(hash >>> 0) % VIVID_AVATAR_VARIANTS.length]!
+}
+
+function vibrantAvatarColors(variant: Exclude<ProjectAvatarVariant, "gray">) {
+  return {
+    background: `var(--v2-avatar-bg-${variant})`,
+    foreground: "var(--v2-avatar-fg)",
+  }
+}
+
+export function getAvatarColors(key?: string, seed?: string) {
   if (key && AVATAR_COLOR_KEYS.includes(key as AvatarColorKey)) {
     return {
       background: `var(--avatar-background-${key})`,
       foreground: `var(--avatar-text-${key})`,
     }
   }
+  if (seed) return vibrantAvatarColors(avatarVariantFromSeed(seed))
   return {
     background: "var(--surface-info-base)",
     foreground: "var(--text-base)",
   }
 }
 
-export function getProjectAvatarVariant(key?: string): ProjectAvatarVariant {
+export function getProjectAvatarVariant(key?: string): ProjectAvatarVariant | undefined {
   if (key === "mint") return "cyan"
   if (key === "lime") return "green"
   if (
@@ -62,7 +83,7 @@ export function getProjectAvatarVariant(key?: string): ProjectAvatarVariant {
     key === "gray"
   )
     return key
-  return "gray"
+  return undefined
 }
 
 type SessionView = {

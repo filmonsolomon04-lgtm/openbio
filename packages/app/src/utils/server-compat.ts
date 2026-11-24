@@ -163,6 +163,8 @@ function createV1Api(input: CompatibleInput): CompatibleApi {
       async create(value?: Parameters<ServerApi["session"]["create"]>[0]) {
         const result = await legacy(value?.location ?? undefined).session.create({
           directory: directory(value?.location ?? undefined),
+          // Keep the requested agent on the session so it stays locked to it.
+          agent: value?.agent ?? undefined,
         })
         if (!result.data) throw new Error("Failed to create session")
         return sessionInfo(result.data)

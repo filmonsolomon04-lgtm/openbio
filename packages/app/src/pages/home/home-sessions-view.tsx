@@ -1,5 +1,6 @@
 import type { Session } from "@opencode-ai/sdk/v2/client"
 import { type Accessor, createMemo, For, Show, Suspense } from "solid-js"
+import { DateTime } from "luxon"
 import { Spinner } from "@opencode-ai/ui/spinner"
 import { ScrollView } from "@opencode-ai/ui/scroll-view"
 import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
@@ -78,7 +79,11 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
       class="min-h-0 min-w-0 flex-1 flex flex-col"
       aria-label={props.language.t("sidebar.project.recentSessions")}
     >
-      <div class="sticky top-0 z-30 shrink-0 bg-v2-background-bg-base pb-3 pt-6 lg:pt-12" onWheel={props.onWheel}>
+      <div
+        data-component="home-sessions-header"
+        class="sticky top-0 z-30 shrink-0 bg-v2-background-bg-base pb-3 pt-6 lg:pt-12"
+        onWheel={props.onWheel}
+      >
         <HomeSessionSearch {...props} />
         <Suspense>
           <Show when={props.groups().length > 0 && props.canCreateSession()}>
@@ -401,6 +406,7 @@ function HomeSessionGroupHeader(props: {
   return (
     <div
       ref={props.onSetRef}
+      data-component="home-session-group-header"
       class={`
         pointer-events-none sticky top-[84px] flex h-7 min-w-0 items-center justify-between
         bg-v2-background-bg-base pl-3 lg:top-[108px]
@@ -452,6 +458,7 @@ function HomeSessionRow(props: HomeSessionsViewProps & { record: HomeSessionReco
         <Show when={showProjectName()}>
           <HomeSessionProjectName name={props.record.projectName} />
         </Show>
+        <HomeSessionTimestamp record={props.record} />
       </button>
       <Show when={SHOW_HOME_SESSION_ARCHIVE}>
         <div
@@ -503,6 +510,23 @@ function HomeSessionProjectName(props: { name: string; search?: boolean }) {
     >
       {props.name}
     </span>
+  )
+}
+
+function HomeSessionTimestamp(props: { record: HomeSessionRecord }) {
+  const label = createMemo(() => {
+    const time = props.record.session.time?.updated ?? props.record.session.time?.created
+    if (!time) return ""
+    return DateTime.fromMillis(time).toRelative({ style: "short" }) ?? ""
+  })
+  return (
+    <Show when={label()}>
+      {(value) => (
+        <span data-component="openbio-home-timestamp" class="openbio-home-timestamp">
+          {value()}
+        </span>
+      )}
+    </Show>
   )
 }
 

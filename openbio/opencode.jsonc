@@ -1,0 +1,24 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "build",
+  "agent": {
+    "chat": {
+      "description": "Plain AI chat, no tools",
+      "mode": "primary",
+      "model": "opencode-go/glm-5.3",
+      "prompt": "You are a helpful assistant. Answer in English. You have no tools.",
+      "permission": {
+        "opendossier_*": "deny",
+        "*": "deny"
+      }
+    }
+  },
+  "mcp": {
+    "opendossier": {
+      "type": "local",
+      "command": ["opendossier-mcp"],
+      "enabled": false
+    }
+  },
+  "autoupdate": false
+}

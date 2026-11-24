@@ -1,0 +1,1133 @@
+/* Zahai Labs paper-and-brass theme for OpenBio. Loaded after upstream styles. */
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/assets/source-serif-4-400.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/assets/source-serif-4-600.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+:root {
+  --paper: #ffffff;
+  --surface: #f8f9fb;
+  --surface-alt: #edf0f5;
+  --rule: #e2e5e9;
+  --ink: #000000;
+  --ink-2: #444c54;
+  --ink-3: #7e8790;
+  --ink-soft: var(--ink-2);
+  --ink-muted: var(--ink-3);
+  --deep: #09151c;
+  --deep-ink: #e8eced;
+  --deep-ink-2: #c3d0d6;
+  --deep-rule: #1b3440;
+  --brass: #8a6a1f;
+  --brass-lit: #c9a75a;
+  --brass-tint: #faf6ec;
+  --green-pass: #15803d;
+  --green-bg: #f0fdf4;
+
+  --openbio-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --openbio-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --openbio-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html[data-color-scheme="light"] {
+  --paper: #ffffff;
+  --surface: #f8f9fb;
+  --surface-alt: #edf0f5;
+  --rule: #e2e5e9;
+  --ink: #000000;
+  --ink-2: #444c54;
+  --ink-3: #7e8790;
+  --ink-soft: var(--ink-2);
+  --ink-muted: var(--ink-3);
+  --deep: #09151c;
+  --deep-ink: #e8eced;
+  --deep-ink-2: #c3d0d6;
+  --deep-rule: #1b3440;
+  --brass: #8a6a1f;
+  --brass-lit: #c9a75a;
+  --brass-tint: #faf6ec;
+  --green-pass: #15803d;
+  --green-bg: #f0fdf4;
+
+  --v2-background-bg-base: var(--paper);
+  --v2-background-bg-deep: var(--surface);
+  --v2-background-bg-layer-01: var(--surface);
+  --v2-background-bg-layer-02: var(--surface-alt);
+  --v2-background-bg-layer-03: #e5e9ef;
+  --v2-background-bg-layer-04: #d8dee6;
+  --v2-background-bg-inverse: var(--deep);
+  --v2-background-bg-contrast: var(--deep);
+  --v2-background-bg-button-neutral: var(--paper);
+  --v2-background-bg-accent: var(--brass);
+
+  --v2-text-text-base: var(--ink);
+  --v2-text-text-muted: var(--ink-soft);
+  --v2-text-text-faint: var(--ink-muted);
+  --v2-text-text-inverse: var(--paper);
+  --v2-text-text-contrast: #ffffff;
+  --v2-text-text-accent: var(--brass);
+  --v2-text-text-accent-hover: #6d5316;
+  --v2-text-text-code-accent: var(--deep);
+
+  --v2-icon-icon-base: var(--ink-soft);
+  --v2-icon-icon-muted: var(--ink-muted);
+  --v2-icon-icon-inverse: var(--paper);
+  --v2-icon-icon-contrast: #ffffff;
+  --v2-icon-icon-accent: var(--brass);
+  --v2-icon-icon-accent-hover: #6d5316;
+
+  --v2-border-border-muted: #eef0f3;
+  --v2-border-border-base: var(--rule);
+  --v2-border-border-strong: #cbd2da;
+  --v2-border-border-inverse: var(--deep);
+  --v2-border-border-focus: var(--brass);
+
+  --v2-overlay-simple-overlay-hover: rgba(9, 21, 28, 0.04);
+  --v2-overlay-simple-overlay-pressed: rgba(9, 21, 28, 0.07);
+  --v2-overlay-simple-tab-active-scrim: transparent;
+  --v2-overlay-simple-tab-hover-scrim: transparent;
+  --v2-overlay-simple-tab-scrim: transparent;
+
+  --v2-elevation-raised: 0 1px 2px rgba(9, 21, 28, 0.04), 0 0 0 1px rgba(9, 21, 28, 0.055);
+  --v2-elevation-floating:
+    0 12px 30px -16px rgba(9, 21, 28, 0.24), 0 2px 8px -4px rgba(9, 21, 28, 0.1), 0 0 0 1px var(--rule);
+
+  --background-base: var(--paper);
+  --background-weak: var(--surface);
+  --background-strong: var(--paper);
+  --background-stronger: var(--paper);
+  --surface-raised-strong: var(--paper);
+  --surface-raised-strong-hover: var(--paper);
+  --surface-raised-stronger: var(--paper);
+  --surface-raised-stronger-hover: var(--paper);
+  --surface-raised-stronger-non-alpha: var(--paper);
+  --surface-strong: var(--paper);
+  --surface-stronger-non-alpha: var(--paper);
+  --text-base: var(--ink-soft);
+  --text-strong: var(--ink);
+  --text-weak: var(--ink-muted);
+  --text-weaker: #a8b0b8;
+  --text-stronger: var(--ink);
+  --border-weak-base: var(--rule);
+  --border-weaker-base: #eef0f3;
+  --border-base: #d5dae1;
+  --border-strong-base: #c4cbd3;
+  --input-base: var(--paper);
+  --input-hover: var(--surface);
+  --input-active: var(--paper);
+}
+
+html[data-color-scheme="dark"] {
+  --paper: #0b1116;
+  --surface: #081016;
+  --surface-alt: #101b23;
+  --rule: #1b3440;
+  --deep-rule: #1b3440;
+  --ink: #e8eced;
+  --ink-soft: #c3d0d6;
+  --ink-muted: #8b979f;
+  --deep: #e8eced;
+  --brass: #c9a75a;
+  --brass-lit: #e0c37c;
+  --brass-tint: #1b1a14;
+
+  --v2-background-bg-base: var(--paper);
+  --v2-background-bg-deep: var(--surface);
+  --v2-background-bg-layer-01: rgba(18, 44, 56, 0.35);
+  --v2-background-bg-layer-02: rgba(16, 39, 51, 0.5);
+  --v2-background-bg-layer-03: rgba(12, 29, 38, 0.65);
+  --v2-background-bg-layer-04: rgba(9, 21, 28, 0.78);
+  --v2-background-bg-inverse: var(--ink);
+  --v2-background-bg-contrast: var(--brass);
+  --v2-background-bg-button-neutral: var(--paper);
+  --v2-background-bg-accent: var(--brass);
+
+  --v2-text-text-base: var(--ink);
+  --v2-text-text-muted: #d5dee3;
+  --v2-text-text-faint: #aebac1;
+  --v2-text-text-inverse: var(--paper);
+  --v2-text-text-contrast: var(--paper);
+  --v2-text-text-accent: var(--brass-lit);
+  --v2-text-text-accent-hover: var(--brass);
+  --v2-text-text-code-accent: var(--brass-lit);
+
+  --v2-icon-icon-base: var(--ink-soft);
+  --v2-icon-icon-muted: #aebac1;
+  --v2-icon-icon-inverse: var(--paper);
+  --v2-icon-icon-contrast: var(--paper);
+  --v2-icon-icon-accent: var(--brass-lit);
+  --v2-icon-icon-accent-hover: var(--brass);
+
+  --v2-border-border-muted: #16303a;
+  --v2-border-border-base: var(--deep-rule);
+  --v2-border-border-strong: #2a4a58;
+  --v2-border-border-inverse: var(--ink);
+  --v2-border-border-focus: var(--brass-lit);
+
+  --v2-overlay-simple-overlay-hover: rgba(255, 255, 255, 0.04);
+  --v2-overlay-simple-overlay-pressed: rgba(255, 255, 255, 0.07);
+  --v2-overlay-simple-tab-active-scrim: transparent;
+  --v2-overlay-simple-tab-hover-scrim: transparent;
+  --v2-overlay-simple-tab-scrim: transparent;
+
+  --v2-elevation-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --v2-elevation-floating: 0 18px 40px -18px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--rule);
+
+  --background-base: var(--paper);
+  --background-weak: var(--surface);
+  --background-strong: var(--paper);
+  --background-stronger: var(--paper);
+  --surface-raised-strong: var(--paper);
+  --surface-raised-strong-hover: var(--paper);
+  --surface-raised-stronger: var(--paper);
+  --surface-raised-stronger-hover: var(--paper);
+  --surface-raised-stronger-non-alpha: var(--paper);
+  --surface-strong: var(--paper);
+  --surface-stronger-non-alpha: var(--paper);
+  --text-base: #d5dee3;
+  --text-strong: var(--ink);
+  --text-weak: #aebac1;
+  --text-weaker: #85939c;
+  --text-stronger: var(--ink);
+  --border-weak-base: var(--deep-rule);
+  --border-weaker-base: #16303a;
+  --border-base: #274552;
+  --border-strong-base: #355665;
+  --input-base: var(--paper);
+  --input-hover: rgba(18, 44, 56, 0.55);
+  --input-active: var(--paper);
+}
+
+html[data-color-scheme] {
+  --font-family-sans: var(--openbio-sans);
+  --font-family-sans--font-feature-settings: normal;
+  --font-family-mono: var(--openbio-mono);
+  --font-family-mono--font-feature-settings: normal;
+  --v2-font-family-sans: var(--openbio-sans);
+  background-color: var(--paper) !important;
+}
+
+html[data-color-scheme] body {
+  background-color: var(--v2-background-bg-deep);
+  color: var(--v2-text-text-base);
+  font-family: var(--openbio-sans);
+}
+
+/* Zahai Labs atmospheric hero gradient for the dark canvas. Light mode keeps the
+   solid #ffffff / #f8f9fb surfaces defined above. */
+html[data-color-scheme="dark"],
+html[data-color-scheme="dark"] body,
+html[data-color-scheme="dark"] #root {
+  background-color: #09151c !important;
+  background-image:
+    radial-gradient(120% 70% at 85% 15%, rgba(201, 167, 90, 0.16), transparent 60%),
+    radial-gradient(90% 60% at 10% 100%, rgba(18, 44, 56, 0.9), transparent 65%);
+  background-attachment: fixed;
+}
+
+/* Let the fixed canvas gradient read through the deepest shell surfaces instead of
+   repainting them flat, so dark mode feels open and atmospheric. */
+html[data-color-scheme="dark"] #root .bg-v2-background-bg-deep {
+  background-color: transparent;
+}
+
+/* The Home canvas used an opaque base surface, which repainted the hero gradient
+   flat. Reapply the exact same fixed gradient here. Sticky Home headers reuse it
+   so they hide scrolled rows without cutting a flat hole in the atmosphere. */
+html[data-color-scheme="dark"] [data-component="openbio-home"],
+html[data-color-scheme="dark"] [data-component="home-sessions-header"],
+html[data-color-scheme="dark"] [data-component="home-session-group-header"] {
+  background-color: #09151c;
+  background-image:
+    radial-gradient(120% 70% at 85% 15%, rgba(201, 167, 90, 0.16), transparent 60%),
+    radial-gradient(90% 60% at 10% 100%, rgba(18, 44, 56, 0.9), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-color-scheme="dark"] [data-component="openbio-home"] .home-session-group-header::before,
+html[data-color-scheme="dark"] [data-component="openbio-home"] .home-session-group-header::after {
+  background-color: #09151c;
+  background-image:
+    radial-gradient(120% 70% at 85% 15%, rgba(201, 167, 90, 0.16), transparent 60%),
+    radial-gradient(90% 60% at 10% 100%, rgba(18, 44, 56, 0.9), transparent 65%);
+  background-attachment: fixed;
+}
+
+/* Translucent teal-navy surfaces with deep-rule hairlines so the sidebar, prompt
+   box, and floating panels sit over the gradient instead of reading as flat slabs. */
+html[data-color-scheme="dark"] [data-component="sidebar-nav-desktop"],
+html[data-color-scheme="dark"] [data-component="sidebar-rail"] {
+  background-color: rgba(18, 44, 56, 0.35);
+}
+
+html[data-color-scheme="dark"] [data-component="sidebar-nav-desktop"] {
+  border-inline-end: 1px solid var(--deep-rule);
+}
+
+html[data-color-scheme="dark"]
+  [data-component="openbio-composer"][data-openbio-mode="agent"]
+  [data-component="prompt-input-v2"] {
+  border: 1px solid var(--deep-rule);
+  background-color: rgba(18, 44, 56, 0.35);
+}
+
+html[data-color-scheme="dark"] [data-component="dialog-v2"] [data-slot="dialog-container"] {
+  border: 1px solid var(--deep-rule);
+}
+
+html[data-color-scheme="dark"] .bg-v2-background-bg-layer-01,
+html[data-color-scheme="dark"] .bg-v2-background-bg-layer-02 {
+  border-color: var(--deep-rule);
+}
+
+html[data-color-scheme] h1,
+html[data-color-scheme] h2,
+html[data-color-scheme] h3 {
+  font-family: var(--openbio-serif);
+  font-optical-sizing: auto;
+  font-weight: 400;
+  letter-spacing: -0.018em;
+}
+
+.openbio-wordmark {
+  font-family: var(--openbio-serif);
+  font-optical-sizing: auto;
+}
+
+html[data-color-scheme] code,
+html[data-color-scheme] pre,
+html[data-color-scheme] kbd,
+html[data-color-scheme] samp {
+  font-family: var(--openbio-mono);
+}
+
+.openbio-wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--deep);
+}
+
+.openbio-wordmark-open {
+  color: #000000;
+  font-weight: 400;
+}
+
+html[data-color-scheme="dark"] .openbio-wordmark-open {
+  color: #e8eced;
+}
+
+/* The titlebar brand stays on the quieter deep ink in light mode so it matches the
+   surrounding chrome while the new-session watermark uses pure black. */
+html[data-color-scheme] .openbio-wordmark-header .openbio-wordmark-open {
+  color: var(--deep);
+}
+
+.openbio-wordmark-bio {
+  color: var(--brass);
+  font-weight: 400;
+}
+
+.openbio-wordmark-header {
+  font-size: 14px;
+  letter-spacing: -0.02em;
+  opacity: 1;
+}
+
+.openbio-wordmark-hero {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  font-size: clamp(44px, 7.5vw, 92px);
+  line-height: 1;
+  letter-spacing: -0.024em;
+  opacity: 0.24;
+}
+
+html[data-color-scheme="dark"] .openbio-wordmark-hero {
+  opacity: 0.32;
+}
+
+/* Home and session history need crisp primary text and clear row states on navy. */
+html[data-color-scheme="dark"] [data-component="home-session-row"] {
+  color: var(--v2-text-text-base);
+}
+
+html[data-color-scheme="dark"] [data-component="home-session-row"]:hover,
+html[data-color-scheme="dark"] [data-component="home-session-row"]:focus-visible {
+  background-color: rgba(201, 167, 90, 0.1);
+}
+
+html[data-color-scheme="dark"] [data-component="home-project-row"][data-selected] {
+  background-color: rgba(201, 167, 90, 0.14);
+  color: var(--v2-text-text-base);
+}
+
+html[data-color-scheme="dark"] .home-session-group-header > div {
+  color: var(--v2-text-text-base);
+}
+
+/* Agent stays deep navy; Chat is unmistakably brass. */
+[data-component="openbio-mode-toggle"] [data-openbio-mode] {
+  border: 1px solid transparent;
+}
+
+[data-component="openbio-mode-toggle"] [data-openbio-mode="agent"][aria-pressed="true"] {
+  background-color: var(--deep);
+  color: #ffffff;
+  border-color: var(--deep);
+  box-shadow: 0 1px 2px rgba(9, 21, 28, 0.22);
+}
+
+[data-component="openbio-mode-toggle"] [data-openbio-mode="chat"][aria-pressed="true"] {
+  background-color: var(--brass-tint);
+  color: var(--brass);
+  border-color: var(--brass);
+  box-shadow: 0 1px 2px rgba(138, 106, 31, 0.18);
+}
+
+[data-component="openbio-mode-toggle"] [data-action="openbio-new-chat"] {
+  color: var(--brass);
+}
+
+[data-component="openbio-mode-toggle"] [data-action="openbio-new-chat"]:hover {
+  background-color: var(--brass-tint);
+  color: var(--brass);
+}
+
+/* Chat mode keeps an unmistakable brass border accent on a crisp paper card. */
+[data-component="openbio-composer"][data-openbio-mode="chat"] [data-component="prompt-input-v2"] {
+  border: 1px solid var(--brass);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--brass-lit) 20%, transparent),
+    0 2px 10px rgba(9, 21, 28, 0.03);
+}
+
+[data-component="openbio-composer"][data-openbio-mode="chat"] [data-component="prompt-input-v2"]:focus-within {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--brass-lit) 32%, transparent),
+    0 2px 10px rgba(9, 21, 28, 0.05);
+}
+
+.openbio-chat-tag {
+  border-color: color-mix(in srgb, var(--brass) 42%, transparent);
+  background-color: var(--brass-tint);
+  color: var(--brass);
+}
+
+/* Workstation simplification: hide developer, transition, and community noise. */
+[aria-label="Toggle debug tools"],
+header [class*="bg-icon-interactive-base"],
+aside[aria-label="Development performance diagnostics"],
+[aria-label^="Introducing Tabs"],
+[aria-label="Help"],
+div[class*="min-w-0 flex-col gap-1 pr-3"] > button:nth-child(2),
+a.settings-v2-link {
+  display: none !important;
+}
+
+/* Keep the settings focused on providers, models, and appearance. */
+.settings-v2 [data-slot="tabs-v2-trigger-wrapper"][data-value="servers"],
+[data-component="settings-v2-row"]:has([data-action="settings-release-notes"]),
+[data-component="settings-v2-row"]:has([data-action="settings-show-custom-agents"]),
+[data-component="settings-v2-row"]:has([data-action="settings-ui-font"]),
+[data-component="settings-v2-row"]:has([data-action="settings-code-font"]),
+[data-component="settings-v2-row"]:has([data-action="settings-terminal-font"]) {
+  display: none !important;
+}
+
+/* The Agent | Chat toggle above the composer is the single mode switch. */
+[data-component="openbio-composer"] [aria-label="Choose agent"] {
+  display: none !important;
+}
+
+/* ---------------------------------------------------------------------------
+   M4: two-tone Zahai Labs shell.
+   Light mode becomes a deep-navy left rail beside a crisp white workspace.
+   The dark scheme keeps its atmospheric gradient from the rules above.
+--------------------------------------------------------------------------- */
+
+html[data-color-scheme="light"] [data-component="sidebar-nav-desktop"],
+html[data-color-scheme="light"] [data-component="sidebar-nav-mobile"] {
+  --paper: #09151c;
+  --surface: #0d1c24;
+  --surface-alt: #122a34;
+  --rule: #1b3440;
+  --deep-rule: #1b3440;
+  --ink: #e8eced;
+  --ink-soft: #c3d0d6;
+  --ink-muted: #8b979f;
+  --deep: #e8eced;
+  --brass: #c9a75a;
+  --brass-lit: #e0c37c;
+  --brass-tint: rgba(201, 167, 90, 0.14);
+
+  --v2-background-bg-base: #09151c;
+  --v2-background-bg-deep: #09151c;
+  --v2-background-bg-layer-01: rgba(255, 255, 255, 0.055);
+  --v2-background-bg-layer-02: rgba(255, 255, 255, 0.085);
+  --v2-background-bg-layer-03: rgba(255, 255, 255, 0.12);
+  --v2-background-bg-layer-04: rgba(255, 255, 255, 0.16);
+  --v2-background-bg-inverse: #e8eced;
+  --v2-background-bg-contrast: #c9a75a;
+  --v2-background-bg-button-neutral: #09151c;
+  --v2-background-bg-accent: #c9a75a;
+
+  --v2-text-text-base: #e8eced;
+  --v2-text-text-muted: #c3d0d6;
+  --v2-text-text-faint: #8b979f;
+  --v2-text-text-inverse: #09151c;
+  --v2-text-text-contrast: #09151c;
+  --v2-text-text-accent: #c9a75a;
+  --v2-text-text-accent-hover: #e0c37c;
+
+  --v2-icon-icon-base: #c3d0d6;
+  --v2-icon-icon-muted: #8b979f;
+  --v2-icon-icon-inverse: #09151c;
+  --v2-icon-icon-contrast: #09151c;
+  --v2-icon-icon-accent: #c9a75a;
+  --v2-icon-icon-accent-hover: #e0c37c;
+
+  --v2-border-border-muted: #16303a;
+  --v2-border-border-base: #1b3440;
+  --v2-border-border-strong: #2a4a58;
+  --v2-border-border-inverse: #e8eced;
+  --v2-border-border-focus: #c9a75a;
+
+  --v2-overlay-simple-overlay-hover: rgba(255, 255, 255, 0.07);
+  --v2-overlay-simple-overlay-pressed: rgba(255, 255, 255, 0.1);
+
+  --background-base: #09151c;
+  --background-weak: #0d1c24;
+  --background-strong: #09151c;
+  --background-stronger: #09151c;
+  --surface-raised-strong: #0d1c24;
+  --surface-raised-strong-hover: #122a34;
+  --surface-raised-stronger: #0d1c24;
+  --surface-raised-stronger-hover: #122a34;
+  --surface-raised-stronger-non-alpha: #0d1c24;
+  --surface-strong: #0d1c24;
+  --surface-stronger-non-alpha: #0d1c24;
+  --text-base: #c3d0d6;
+  --text-strong: #e8eced;
+  --text-weak: #8b979f;
+  --text-weaker: #7b878f;
+  --text-stronger: #ffffff;
+  --border-weak-base: #1b3440;
+  --border-weaker-base: #16303a;
+  --border-base: #244450;
+  --border-strong-base: #2e5260;
+  --input-base: #0d1c24;
+  --input-hover: #122a34;
+  --input-active: #0d1c24;
+  --icon-base: #c3d0d6;
+  --icon-hover: #e8eced;
+  --icon-active: #ffffff;
+  --icon-selected: #ffffff;
+  --icon-focus: #ffffff;
+  --icon-weak-base: #8b979f;
+  --icon-weak-hover: #c3d0d6;
+  --icon-strong-base: #e8eced;
+  --icon-strong-hover: #ffffff;
+  --icon-interactive-base: #c9a75a;
+  --text-interactive-base: #c9a75a;
+  --button-ghost-hover: rgba(255, 255, 255, 0.07);
+  --button-ghost-hover2: rgba(255, 255, 255, 0.11);
+  --button-secondary-base: #0d1c24;
+  --button-secondary-hover: #122a34;
+
+  background-color: #09151c;
+}
+
+html[data-color-scheme="light"] [data-component="sidebar-nav-desktop"] {
+  border-inline-end: 1px solid #1b3440;
+}
+
+html[data-color-scheme="light"] [data-component="sidebar-rail"] {
+  background-color: #09151c;
+  border-inline-end: 1px solid #1b3440;
+}
+
+.openbio-wordmark-sidebar {
+  font-size: 15px;
+  letter-spacing: -0.018em;
+}
+
+html[data-color-scheme="light"] .openbio-wordmark-sidebar .openbio-wordmark-open {
+  color: #ffffff;
+}
+
+.openbio-wordmark-sidebar .openbio-wordmark-bio {
+  color: var(--brass-lit);
+  font-weight: 400;
+}
+
+/* Project titles and section headings use the serif display face. */
+html[data-color-scheme] [data-component="sidebar-nav-desktop"] .text-14-medium.text-text-strong,
+html[data-color-scheme] [data-component="sidebar-nav-mobile"] .text-14-medium.text-text-strong,
+html[data-color-scheme] [data-component="openbio-home"] aside[aria-label] > div:first-child > div:first-child,
+html[data-color-scheme] [data-component="home-session-group-header"] > div {
+  font-family: var(--openbio-serif);
+  font-optical-sizing: auto;
+  font-weight: 400;
+  letter-spacing: -0.018em;
+}
+
+/* Soft sage/slate wash behind the top header, fading into crisp paper. */
+html[data-color-scheme="light"] [data-slot="titlebar-v2"] {
+  background-image: linear-gradient(180deg, #edf2ef 0%, #ffffff 100%);
+  border-bottom: 1px solid var(--rule);
+}
+
+html[data-color-scheme="light"] [data-component="openbio-home"] {
+  background-color: #ffffff;
+  background-image: linear-gradient(180deg, #eef2ee 0%, rgba(255, 255, 255, 0) 260px);
+  border: 1px solid var(--rule);
+}
+
+/* Home columns read as calm, scannable cards on the white canvas. */
+html[data-color-scheme="light"] [data-component="openbio-home"] aside[aria-label],
+html[data-color-scheme="light"] [data-component="openbio-home"] section[aria-label] {
+  background-color: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  padding-inline: 10px;
+  padding-bottom: 8px;
+  box-shadow: 0 1px 2px rgba(9, 21, 28, 0.03);
+}
+
+html[data-color-scheme="light"] [data-component="openbio-home"] [data-component="home-sessions-header"],
+html[data-color-scheme="light"] [data-component="openbio-home"] [data-component="home-session-group-header"] {
+  background-color: var(--surface);
+}
+
+html[data-color-scheme="light"] [data-component="openbio-home"] [data-component="home-sessions-header"] {
+  border-top-left-radius: 14px;
+  border-top-right-radius: 14px;
+}
+
+.openbio-home-timestamp {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-family: var(--openbio-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0;
+  color: var(--v2-text-text-faint);
+}
+
+/* Larger, calmer prompt card. Agent keeps a crisp slate ring; Chat keeps the
+   warm brass border from the rules above. */
+html[data-color-scheme="light"] [data-component="openbio-composer"] [data-component="prompt-input-v2"] {
+  border-radius: 16px;
+  min-height: 128px;
+}
+
+html[data-color-scheme="light"]
+  [data-component="openbio-composer"]
+  [data-component="prompt-input-v2"]
+  [data-component="prompt-input"] {
+  min-height: 84px;
+  max-height: 220px;
+  padding-top: 18px;
+}
+
+html[data-color-scheme="light"]
+  [data-component="openbio-composer"][data-openbio-mode="agent"]
+  [data-component="prompt-input-v2"] {
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  box-shadow: 0 2px 10px rgba(9, 21, 28, 0.03);
+}
+
+html[data-color-scheme="light"] [data-component="openbio-mode-toggle"] > div[role="group"] {
+  border-color: #cbd2da;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(9, 21, 28, 0.06);
+}
+
+/* Opaque, high-contrast floating surfaces so text never bleeds through. */
+html[data-color-scheme="light"] [data-component="menu-v2-content"],
+html[data-color-scheme="light"] [data-slot="dialog-container"],
+html[data-color-scheme="light"] [data-slot="select-v2-listbox"],
+html[data-color-scheme="light"] .openbio-project-picker {
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  opacity: 1;
+}
+
+html[data-color-scheme="light"] [data-component="menu-v2-content"],
+html[data-color-scheme="light"] [data-slot="dialog-container"] {
+  box-shadow:
+    0 18px 44px -20px rgba(9, 21, 28, 0.28),
+    0 0 0 1px rgba(9, 21, 28, 0.04);
+}
+
+/* ---------------------------------------------------------------------------
+   M4 Session 4: the two-tone shell is the default OpenBio appearance in both
+   color schemes. The left rail is always the deep Zahai Labs gradient and the
+   right workspace is always crisp paper white.
+--------------------------------------------------------------------------- */
+
+html[data-color-scheme],
+html[data-color-scheme] body,
+html[data-color-scheme] #root {
+  background-color: #ffffff !important;
+  background-image: none !important;
+}
+
+html[data-color-scheme] {
+  --paper: #ffffff;
+  --surface: #f8f9fb;
+  --surface-alt: #edf0f5;
+  --rule: #e2e5e9;
+  --ink: #000000;
+  --ink-2: #444c54;
+  --ink-3: #7e8790;
+  --ink-soft: var(--ink-2);
+  --ink-muted: var(--ink-3);
+  --deep: #09151c;
+  --deep-ink: #e8eced;
+  --deep-ink-2: #c3d0d6;
+  --deep-rule: #1b3440;
+  --brass: #8a6a1f;
+  --brass-lit: #c9a75a;
+  --brass-tint: #faf6ec;
+  --green-pass: #15803d;
+  --green-bg: #f0fdf4;
+
+  --v2-background-bg-base: #ffffff;
+  --v2-background-bg-deep: #f8f9fb;
+  --v2-background-bg-layer-01: #f8f9fb;
+  --v2-background-bg-layer-02: #edf0f5;
+  --v2-background-bg-layer-03: #e5e9ef;
+  --v2-background-bg-layer-04: #d8dee6;
+  --v2-background-bg-inverse: #09151c;
+  --v2-background-bg-contrast: #09151c;
+  --v2-background-bg-button-neutral: #ffffff;
+  --v2-background-bg-accent: #8a6a1f;
+
+  --v2-text-text-base: #09151c;
+  --v2-text-text-muted: #444c54;
+  --v2-text-text-faint: #7e8790;
+  --v2-text-text-inverse: #ffffff;
+  --v2-text-text-contrast: #ffffff;
+  --v2-text-text-accent: #8a6a1f;
+  --v2-text-text-accent-hover: #6d5316;
+  --v2-text-text-code-accent: #09151c;
+
+  --v2-icon-icon-base: #444c54;
+  --v2-icon-icon-muted: #7e8790;
+  --v2-icon-icon-inverse: #ffffff;
+  --v2-icon-icon-contrast: #ffffff;
+  --v2-icon-icon-accent: #8a6a1f;
+  --v2-icon-icon-accent-hover: #6d5316;
+
+  --v2-border-border-muted: #eef0f3;
+  --v2-border-border-base: #e2e5e9;
+  --v2-border-border-strong: #cbd2da;
+  --v2-border-border-inverse: #09151c;
+  --v2-border-border-focus: #8a6a1f;
+
+  --v2-overlay-simple-overlay-hover: rgba(9, 21, 28, 0.04);
+  --v2-overlay-simple-overlay-pressed: rgba(9, 21, 28, 0.07);
+  --v2-overlay-simple-tab-active-scrim: transparent;
+  --v2-overlay-simple-tab-hover-scrim: transparent;
+  --v2-overlay-simple-tab-scrim: transparent;
+
+  --v2-elevation-raised: 0 1px 2px rgba(9, 21, 28, 0.04), 0 0 0 1px rgba(9, 21, 28, 0.055);
+  --v2-elevation-floating:
+    0 12px 30px -16px rgba(9, 21, 28, 0.24), 0 2px 8px -4px rgba(9, 21, 28, 0.1), 0 0 0 1px var(--rule);
+
+  --background-base: #ffffff;
+  --background-weak: #f8f9fb;
+  --background-strong: #ffffff;
+  --background-stronger: #ffffff;
+  --surface-raised-strong: #ffffff;
+  --surface-raised-strong-hover: #ffffff;
+  --surface-raised-stronger: #ffffff;
+  --surface-raised-stronger-hover: #ffffff;
+  --surface-raised-stronger-non-alpha: #ffffff;
+  --surface-strong: #ffffff;
+  --surface-stronger-non-alpha: #ffffff;
+  --text-base: #444c54;
+  --text-strong: #09151c;
+  --text-weak: #7e8790;
+  --text-weaker: #a8b0b8;
+  --text-stronger: #09151c;
+  --border-weak-base: #e2e5e9;
+  --border-weaker-base: #eef0f3;
+  --border-base: #d5dae1;
+  --border-strong-base: #c4cbd3;
+  --input-base: #ffffff;
+  --input-hover: #f8f9fb;
+  --input-active: #ffffff;
+}
+
+html[data-color-scheme] #root .bg-v2-background-bg-deep {
+  background-color: var(--v2-background-bg-deep);
+}
+
+html[data-color-scheme] [data-slot="titlebar-v2"] {
+  background-color: #ffffff;
+  background-image: linear-gradient(180deg, #eff3f0 0%, #ffffff 100%);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Full-height dark-gradient left rail, top edge to bottom edge. */
+[data-component="openbio-rail"] {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-self: stretch;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: #e8eced;
+  background-color: #09151c;
+  background-image:
+    radial-gradient(120% 70% at 85% 15%, rgba(201, 167, 90, 0.16), transparent 60%),
+    radial-gradient(90% 60% at 10% 100%, rgba(18, 44, 56, 0.9), transparent 65%);
+  border-inline-end: 1px solid #1b3440;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-component="openbio-rail"].openbio-rail-collapsed {
+  border-inline-end: 0;
+}
+
+[data-component="openbio-rail"] .openbio-wordmark-open {
+  color: #ffffff;
+}
+
+[data-component="openbio-rail"] .openbio-wordmark-bio {
+  color: #c9a75a;
+}
+
+[data-component="openbio-rail"] [data-slot="openbio-brand"] {
+  color: #e8eced;
+}
+
+[data-component="openbio-rail"] [data-slot="icon-svg"],
+[data-component="openbio-rail"] svg {
+  color: currentColor;
+}
+
+[data-component="openbio-rail"] .openbio-rail-action {
+  display: flex;
+  min-height: 32px;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  border-radius: 6px;
+  padding: 0 8px;
+  color: #e8eced;
+  font-size: 13px;
+  font-weight: 440;
+  text-align: start;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+[data-component="openbio-rail"] .openbio-rail-action:hover,
+[data-component="openbio-rail"] .openbio-rail-action:focus-visible {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+  outline: none;
+}
+
+[data-component="openbio-rail"] .openbio-rail-label {
+  padding: 6px 8px 4px;
+  color: #8b979f;
+  font-size: 11px;
+  font-weight: 530;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+[data-component="openbio-rail"] .openbio-rail-empty {
+  padding: 4px 8px;
+  color: #8b979f;
+  font-size: 12px;
+}
+
+[data-component="openbio-rail"] .openbio-rail-row {
+  display: flex;
+  min-height: 28px;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  border-radius: 6px;
+  padding: 0 8px;
+  color: #c3d0d6;
+  font-size: 12.5px;
+  text-align: start;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+[data-component="openbio-rail"] .openbio-rail-row:hover,
+[data-component="openbio-rail"] .openbio-rail-row:focus-visible {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+  outline: none;
+}
+
+[data-component="openbio-rail"] .openbio-rail-row[data-active] {
+  background-color: rgba(201, 167, 90, 0.16);
+  color: #ffffff;
+}
+
+[data-component="openbio-rail"] .openbio-rail-time {
+  flex-shrink: 0;
+  font-family: var(--openbio-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: #8b979f;
+}
+
+/* Full-bleed Zahai Labs program header band above the session canvas. */
+[data-component="openbio-landing-header"] {
+  width: 100%;
+  margin: 0;
+  padding: 28px 40px 24px;
+  background-image: linear-gradient(180deg, #f1f4f8 0%, #f8f9fb 100%);
+  border-bottom: 1px solid var(--rule);
+}
+
+[data-component="openbio-landing-header"] h1 {
+  font-family: var(--openbio-serif);
+  font-optical-sizing: auto;
+  font-weight: 400;
+  font-size: 32px;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+}
+
+html[data-color-scheme] [data-component="openbio-recent-session"]:hover,
+html[data-color-scheme] [data-component="openbio-recent-session"]:focus-visible {
+  background-color: var(--surface);
+  outline: none;
+}
+
+.openbio-home-open-project {
+  width: auto;
+  border: 1px solid #1b3440;
+  background-color: #09151c;
+  padding-inline: 16px;
+  color: #ffffff;
+}
+
+.openbio-home-open-project:hover,
+.openbio-home-open-project:focus-visible {
+  background-color: #122c38;
+}
+
+/* Solid, opaque floating surfaces so text never bleeds through in either scheme. */
+html[data-color-scheme] [data-component="menu-v2-content"],
+html[data-color-scheme] [data-slot="dialog-container"],
+html[data-color-scheme] [data-slot="select-v2-listbox"],
+html[data-color-scheme] .openbio-project-picker {
+  background: #ffffff;
+  border: 1px solid #e2e5e9;
+  color: #09151c;
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------------------------
+   M5 Phase 1: Zahai Labs editorial polish.
+   Program header band, whisper-border prompt card, and the 6-function
+   workflow hub. All surfaces remain real; no placeholder tabs or badges.
+--------------------------------------------------------------------------- */
+
+[data-component="openbio-rail"] [data-slot="openbio-brand"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.openbio-brand-mark {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+[data-component="openbio-program-monogram"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: #1b3440;
+  color: #c9a75a;
+  border: 1px solid rgba(201, 167, 90, 0.25);
+  font-family: var(--openbio-serif);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+[data-component="openbio-session-canvas"] {
+  display: flex;
+  width: 100%;
+  max-width: 1120px;
+  flex-direction: column;
+  padding: 32px 40px;
+}
+
+html[data-color-scheme] [data-component="openbio-composer"] [data-component="prompt-input-v2"] {
+  border-radius: 12px;
+  padding: 16px 20px;
+}
+
+html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt-submit"] {
+  background-image: none !important;
+  background-color: var(--deep) !important;
+  color: #ffffff !important;
+}
+
+html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt-submit"] svg {
+  color: #ffffff !important;
+}
+
+.openbio-model-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  background: #faf6ec;
+  color: #8a6a1f;
+  border: 1px solid rgba(138, 106, 31, 0.2);
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+}
+
+[data-component="openbio-workflow-hub"] {
+  display: flex;
+  flex-direction: column;
+  margin-top: 28px;
+}
+
+[data-component="openbio-workflow-heading"] {
+  margin-bottom: 12px;
+  font-family: var(--openbio-serif);
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+}
+
+[data-component="openbio-workflow-grid"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 16px;
+}
+
+[data-component="openbio-workflow-card"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  background: #f8f9fb;
+  border: 1px solid #e2e5e9;
+  border-radius: 10px;
+  padding: 18px;
+  transition:
+    transform 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+[data-component="openbio-workflow-card"]:hover,
+[data-component="openbio-workflow-card"]:focus-visible {
+  transform: translateY(-1px);
+  border-color: #c9a75a;
+  box-shadow: 0 4px 12px rgba(9, 21, 28, 0.05);
+  outline: none;
+}
+
+[data-component="openbio-workflow-icon"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #faf6ec;
+  border: 1px solid rgba(201, 167, 90, 0.25);
+  color: #8a6a1f;
+}
+
+[data-component="openbio-workflow-icon"] svg {
+  width: 16px;
+  height: 16px;
+}
+
+[data-component="openbio-workflow-title"] {
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #000000;
+}
+
+[data-component="openbio-workflow-description"] {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #444c54;
+}
+
+[data-component="openbio-recent-sessions"] {
+  background: #ffffff;
+  border: 1px solid #e2e5e9;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+[data-component="openbio-recent-heading"] {
+  padding: 0 0 8px;
+  font-family: var(--openbio-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #7e8790;
+}
+
+[data-component="openbio-recent-time"] {
+  flex-shrink: 0;
+  font-family: var(--openbio-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ink-3);
+}

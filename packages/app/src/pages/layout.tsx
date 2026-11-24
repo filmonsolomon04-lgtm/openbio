@@ -57,6 +57,7 @@ import { ConstrainDragXAxis, getDraggableId } from "@/utils/solid-dnd"
 import { DebugBar } from "@/components/debug-bar"
 import { TabsInfoPopup } from "@/components/help-button"
 import { Titlebar, type TitlebarUpdate } from "@/components/titlebar"
+import { OpenBioWordmark } from "@/components/openbio-wordmark"
 import { useDirectoryPicker } from "@/components/directory-picker"
 import { ServerConnection, useServer } from "@/context/server"
 import { useLanguage, type Locale } from "@/context/language"
@@ -1979,6 +1980,9 @@ export default function LegacyLayout(props: ParentProps) {
           width: panelProps.mobile ? undefined : `${panel()}px`,
         }}
       >
+        <div class="hidden shrink-0 items-center px-1 pb-1 pt-3 xl:flex">
+          <OpenBioWordmark class="openbio-wordmark-sidebar" />
+        </div>
         <Show
           when={project()}
           fallback={

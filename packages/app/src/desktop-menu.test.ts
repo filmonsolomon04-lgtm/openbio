@@ -7,7 +7,8 @@ describe("desktop menu", () => {
       (item) => item.type === "item" && item.labelKey === "desktop.menu.exportLogs",
     )
 
-    expect(items).toHaveLength(2)
+    // OpenBio removes the Help menu, so the remaining app-menu entry is the only export.
+    expect(items).toHaveLength(1)
     expect(items.every((item) => item.type === "item" && item.command === "logs.export" && !item.action)).toBe(true)
   })
 

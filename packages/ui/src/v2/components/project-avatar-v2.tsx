@@ -26,6 +26,19 @@ export const PROJECT_AVATAR_VARIANTS = [
 
 export type ProjectAvatarVariant = (typeof PROJECT_AVATAR_VARIANTS)[number]
 
+const VIVID_AVATAR_VARIANTS = PROJECT_AVATAR_VARIANTS.filter(
+  (variant): variant is Exclude<ProjectAvatarVariant, "gray"> => variant !== "gray",
+)
+
+function variantFromSeed(seed: string): Exclude<ProjectAvatarVariant, "gray"> {
+  let hash = 2166136261
+  for (const character of seed) {
+    hash ^= character.codePointAt(0) ?? 0
+    hash = Math.imul(hash, 16777619)
+  }
+  return VIVID_AVATAR_VARIANTS[(hash >>> 0) % VIVID_AVATAR_VARIANTS.length]!
+}
+
 // "outline" is a neutral, muted style (e.g. recently closed projects) and is not part of the color rotation.
 export type ProjectAvatarStyle = ProjectAvatarVariant | "outline"
 
@@ -38,6 +51,7 @@ export interface ProjectAvatarProps extends ComponentProps<"div"> {
 
 export function ProjectAvatar(props: ProjectAvatarProps) {
   const [split, rest] = splitProps(props, ["fallback", "src", "variant", "unread", "class", "classList", "style"])
+  const variant = () => split.variant ?? variantFromSeed(split.fallback)
   return (
     <div
       {...rest}
@@ -49,11 +63,7 @@ export function ProjectAvatar(props: ProjectAvatarProps) {
       }}
       style={typeof split.style === "object" ? split.style : undefined}
     >
-      <div
-        data-slot="project-avatar-surface"
-        data-variant={split.variant ?? "gray"}
-        data-has-image={split.src ? "" : undefined}
-      >
+      <div data-slot="project-avatar-surface" data-variant={variant()} data-has-image={split.src ? "" : undefined}>
         <Show when={split.src} fallback={first(split.fallback)}>
           {(value) => <img src={value()} draggable={false} data-slot="project-avatar-image" />}
         </Show>

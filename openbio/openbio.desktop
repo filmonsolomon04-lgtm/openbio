@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OpenBio
+Comment=OpenBio local web UI
+Exec=/home/filmon/Projects/openbio/openbio/start.sh
+Icon=/home/filmon/Projects/openbio/openbio/openbio-icon.svg
+Terminal=false
+Categories=Development;Science;

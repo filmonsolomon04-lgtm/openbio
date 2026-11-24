@@ -1,0 +1,82 @@
+# OpenBio touched files
+
+## Upstream files modified (84)
+
+| File | Why |
+| --- | --- |
+| `packages/app/index.html` | Loads the local Source Serif 4 assets, uses the paper-white initial canvas, and keeps the OpenBio title. |
+| `packages/app/src/index.css` | Imports the dedicated OpenBio theme stylesheet once, after upstream styles. |
+| `packages/app/src/i18n/en.ts` | Added `openbio.*` copy keys (including the Phase 1 workflow hub and model badge), folder-picker copy, and changed remaining user-facing English **OpenCode** labels to **OpenBio**. |
+| `packages/app/src/i18n/desktop-native.ts` | Desktop menu, recovery, and WSL user-facing labels now say **OpenBio**. |
+| `packages/app/src/i18n/*.ts` (61 locale files) | Added the `openbio.*` keys, including the M5 Phase 1 workflow and model-badge keys, to every non-English locale so the i18n parity `test:unit` check passes. |
+| `packages/app/src/components/windows-app-menu.tsx` | Windows app-menu heading uses the OpenBio brand string. |
+| `packages/app/src/desktop-menu.ts` | Removed the Help menu containing external docs, Discord, GitHub feedback, and bug-report links. |
+| `packages/app/src/desktop-menu.test.ts` | Updated the export-logs expectation to one entry now that the Help menu is removed, fixing the desktop-menu `test:unit` check. |
+| `packages/app/src/components/directory-picker.tsx` | Routes server directory selection to the new OpenBio two-pane folder browser instead of the legacy path-search modal. |
+| `packages/app/src/components/prompt-input-v2.tsx` | Mounts the Agent/Chat toggle above the v2 prompt input, exposes the active mode for theme styling, and replaces the raw model name with a warm brass `OpenBio` pill badge while keeping model routing. |
+| `packages/app/src/components/titlebar.tsx` | Removes the centered base-tab Home button and header wordmark; adds the expand-rail control shown only while the rail is collapsed. |
+| `packages/app/src/components/settings-v2/general.tsx` | Removed the new-layout transition toggle/notice; kept the file-tree/search/status display controls. |
+| `packages/app/src/context/layout.tsx` | Deterministic vivid avatar palette helpers for projects without an explicit icon color. |
+| `packages/app/src/context/tabs.tsx` | Adds `replaceSessionTab` so Agent/Chat switching replaces the current session tab instead of adding a second tab. |
+| `packages/app/src/pages/home.tsx` | Replaces the centered Home/base tab with a `/` landing redirect into the active project's workspace, plus a clean Open-project empty state. |
+| `packages/app/src/pages/home/home-sessions-view.tsx` | Marks the sticky Home session header and group headers so they reuse the fixed hero gradient instead of painting flat opaque strips over it, and adds the monospace recent-session timestamp. |
+| `packages/app/src/pages/layout-new.tsx` | Hosts the full-height `OpenBioRail` beside the white right pane and persists the rail open/collapsed state. |
+| `packages/app/src/pages/layout.tsx` | Adds the two-tone OpenBio wordmark to the top of the expanded left sidebar panel. |
+| `packages/app/src/pages/layout/sidebar-items.tsx` | Sidebar project avatars receive the project seed for vivid fallback colors. |
+| `packages/app/src/pages/new-session/new-session-view.tsx` | Full-bleed program header band with a tonal project monogram and serif title, whisper-border prompt card, left-aligned 6-function workflow hub that pre-fills the prompt, and a proportional `tabular-nums` Recent Sessions activity panel; removes the watermark, raw filesystem path, and git footer. |
+| `packages/app/src/pages/session/timeline/message-timeline.tsx` | Shows the small brass `chat` tag on messages in the Chat session. |
+| `packages/app/src/utils/server-compat.ts` | The v1 `api.session.create` path forwards the requested agent, so a new chat session is created for the `chat` agent instead of an agentless session. |
+| `packages/ui/src/v2/components/project-avatar-v2.tsx` | Derives a vivid deterministic avatar variant from the project fallback name when no icon color is set. |
+| `packages/app/e2e/regression/project-picker-recent-search.spec.ts` | Updated the recent-project search regression coverage for the new Recent place in the two-pane picker. |
+
+## New files inside `packages/app`
+
+| File | Why |
+| --- | --- |
+| `packages/app/src/openbio-theme.css` | Zahai Labs palette and editorial tokens, Source Serif 4 headings, system-sans tabular timestamps, deep-gradient left rail beside a crisp `#ffffff` workspace, full-bleed gradient header band, whisper-border prompt card, 6-function workflow cards, brass Chat and navy Agent contrast, opaque menu/dialog/picker surfaces, and CSS hiding for dev/debug/community/settings clutter. |
+| `packages/app/src/components/openbio-project-picker.tsx` | Desktop-style two-pane project browser: Places sidebar, Recent/Projects/Home/Desktop/Documents/Downloads, breadcrumbs, Up, search, hidden-folder toggle, single-click selection, double-click navigation, keyboard handling, and Select. |
+| `packages/app/src/components/openbio-rail.tsx` | Full-height dark-gradient left rail: Sun & Mountain brand mark with the two-tone wordmark, collapse control, `+ New session`, `Open project` (two-pane picker), active-project Recents with tabular timestamps, vivid project badges, and Settings pinned at the bottom. |
+| `packages/app/src/components/openbio-project-picker.css` | Layout and interaction styling for the two-pane project browser. |
+| `packages/app/e2e/openbio/project-picker.spec.ts` | Playwright coverage for the Places sidebar, hidden dot-folders, search, double-click navigation, Up, Select/open, vivid avatar variants, the full-height rail, the project landing header, and proportional `tabular-nums` recent-session rows. |
+| `packages/app/public/assets/source-serif-4-400.ttf` | Locally bundled Source Serif 4 regular weight; avoids external font requests in the isolated build. |
+| `packages/app/public/assets/source-serif-4-600.ttf` | Locally bundled Source Serif 4 semibold weight. |
+| `packages/app/src/openbio/pair.ts` | Per-project agent/chat session pair persisted at `openbio.pair.<projectID>`, per-session pair links at `openbio.pairlinks.<projectID>`, stale-session verification, session creation, reuse, New chat behavior, and draft-local mode so `/new-session` stays a fresh empty conversation. A new session starts its own pair and never inherits another session's partner. |
+| `packages/app/src/components/openbio-mode-toggle.tsx` | Two-position Agent/Chat switch and the New chat action, hidden while a fresh new-session draft is active. |
+| `packages/app/src/components/openbio-wordmark.tsx` | Two-tone `Open` / `Bio` wordmark plus the reusable Sun & Mountain Ridge `OpenBioMark` used beside the left-rail brand. |
+| `packages/app/e2e/openbio/agent-chat-toggle.spec.ts` | Playwright coverage for toggle/placeholder/border, theme colors, the full-height dark rail and removed base tab, full-bleed program header with removed watermark and hidden raw path/git footer, the `OpenBio` model badge, the 6 workflow cards pre-filling without sending, the Recent Sessions activity panel, hidden agent dropdown, same-tab switching, per-session routing, histories, reload, stale sessions, New chat, empty new sessions, the wordmark, hidden developer chrome, and the new-session chat isolation regression (a new session gets its own empty chat session and older sessions keep their own pair). |
+| `packages/app/e2e/openbio/real/m5-defect1.ts` | No-mock M5 Defect 1 end-to-end flow against the real server/UI: seeds an old pair with a marker, runs New session plus an Agent message and the Chat toggle, requires the new chat id to differ and the marker to be absent, then deletes the sessions it created. |
+
+## OpenBio task files
+
+| File | Why |
+| --- | --- |
+| `openbio/TOUCHED.md` | This file. |
+| `openbio/openbio-icon.svg` | Rounded-square `#09151c` OpenBio badge with the Zahai Labs brass sun/rays and white mountain-ridge mark; referenced by `openbio/openbio.desktop`. |
+| `openbio/NOTES.md` | Session notes. |
+| `openbio/ISSUES.md` | Logged and closed branding, tab/stale-session, per-session pairing, project-picker, avatar, and contrast issues. |
+| `openbio/checks/check_m2.sh` | Runs `bun run typecheck` in `packages/app` and the Playwright spec on an unauthenticated dev port, printing PASS/FAIL rows; pins `PLAYWRIGHT_BROWSERS_PATH` to `~/.cache/ms-playwright` so the browser is found inside OpenBio's isolated `XDG_CACHE_HOME`. |
+| `openbio/checks/check_m3.sh` | Store-isolation and desktop-store checks. |
+| `openbio/checks/check_m4_defects.sh` | Proves new sessions start with an isolated (0 prior messages) API message list and that Playwright resolves its browser cache under an isolated `XDG_CACHE_HOME`. |
+| `openbio/checks/check_m4_polish.sh` | Runs typecheck plus the new project-picker/avatar/contrast Playwright coverage. |
+| `openbio/checks/check_m5_part_a.sh` | M5 Part A rows: the `opendossier` MCP entry exists and is disabled, chat cannot see or call `opendossier_compile` while build can, Defect 1 runs end to end through the real UI, and Defect 2 runs under the server's isolated cache. |
+| `openbio/checks/check_all.sh` | Runs the M2, M3, M4 defect, M4 polish, and M5 Part A checks and prints the overall PASS/FAIL. |
+| `openbio/opencode.jsonc` | Adds a disabled local `opendossier` MCP entry and denies `opendossier_*` (plus all tools) to the `chat` agent for M5 Part A. |
+
+## Hidden or removed developer noise
+
+- Titlebar `DEV`/`BETA` channel badges and the development diagnostics bar.
+- The redundant Build/Chat/Plan agent dropdown inside the prompt box; Agent | Chat above the prompt is the only mode switch.
+- The calm new-session OpenBio watermark is roughly half-size and low-contrast while the header wordmark stays crisp.
+- The "Introducing Tabs" onboarding toast.
+- Sidebar and home Help buttons that open upstream feedback.
+- Desktop Help menu docs, Discord, GitHub feedback, and bug-report links.
+- Settings Servers tab, new-layout transition toggle/notice, release-notes row, custom-agents row, per-font rows, and the external theme-docs link.
+
+## Not changed
+
+- `~/.config/opencode/` and repositories outside `~/Projects/openbio` were not edited.
+- Internal API routes, package names, provider names (for example OpenCode Zen), and config keys were left unchanged.
+- The shared Playwright mock server and upstream `package.json` were left unchanged.
+
+## Config schema note (pinned v1.19.6)
+- `openbio/opencode.jsonc` uses V1 `agent` + `permission: {"*": "deny"}` (not V2 `agents`/`permissions`), plus `"autoupdate": false`. Convert on any future upgrade to V2.

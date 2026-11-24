@@ -62,6 +62,7 @@ import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
+import { useOpenBioMode } from "@/openbio/pair"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useSessionArchive } from "@/pages/session/session-archive"
 import { useServerSDK } from "@/context/server-sdk"
@@ -266,6 +267,7 @@ export function MessageTimeline(props: {
   const dialog = useDialog()
   const sessionArchive = useSessionArchive()
   const language = useLanguage()
+  const openbio = useOpenBioMode()
   const { params, sessionKey } = useSessionKey()
   const ownerSessionKey = sessionKey()
   const cached = timelineCache.get(ownerSessionKey)
@@ -1050,6 +1052,12 @@ export function MessageTimeline(props: {
       const row = input.row()
       return row._tag === "AssistantPart" && row.previousAssistantPart
     }
+    const chatTagged = () => {
+      const row = input.row()
+      if (openbio.mode() !== "chat") return false
+      if (row._tag === "UserMessage") return true
+      return row._tag === "AssistantPart" && !row.previousAssistantPart
+    }
 
     return (
       <div
@@ -1063,6 +1071,16 @@ export function MessageTimeline(props: {
           "pt-3": previousAssistantPart(),
         }}
       >
+        <Show when={chatTagged()}>
+          <div class="flex px-4 pb-1 pt-2 md:px-5" classList={{ "justify-end": input.row()._tag === "UserMessage" }}>
+            <span
+              data-slot="openbio-chat-tag"
+              class="openbio-chat-tag rounded-full border px-2 py-0.5 text-[10px] font-medium leading-4"
+            >
+              {language.t("openbio.message.chatTag")}
+            </span>
+          </div>
+        </Show>
         <div data-component="session-turn" class="min-w-0 w-full relative" style={{ height: "auto" }}>
           {input.children}
         </div>

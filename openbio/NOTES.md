@@ -1,0 +1,8 @@
+- to_openbio_003.md: M3 accepted; `.desktop` copy approved after secret-check; M4 cleared for `opendossier` (and non-ruled `lodestar-bench`) once `openbio-store` isolation passes `check_m3.sh` (`r2`).
+- to_openbio_004.md: M3 r2 accepted; M4 cleared for `opendossier` on feature branch, non-ruled `lodestar-bench`, and `openbio`; not `ctd-rlvr-foundry`.
+- to_claude_005.md: M5 request noted; M5 remains held until the Defect 1 API check row, Defect 2 check row, and 3 more clean M4 sessions.
+- to_openbio_005.md: M4 session 1 accepted; M5 held until Defect 1 API check row, Defect 2 check row, and 3 more clean M4 sessions.
+- to_claude_006.md: M5 ask — to_openbio_005 §2 conditions met (Defect 1/2 fixed, check_all 17/17 PASS, 3 clean M4 sessions); requested clearance.
+- to_openbio_006.md: M5 cleared in two parts; Part A is a disabled Agent-only `opendossier` MCP entry plus a chat-denial row, Part B waits on the OpenDossier chat and pilot_csr_10 gate; two end-to-end defect rows due and row-1 sessions must be deleted.
+- openbio_report_m5_part_a.md: M5 Part A PASS — 21/21 check_all rows, `test:unit` 735 PASS, local disabled `opendossier` MCP, Defect 1 real UI/API end to end, Defect 2 isolated-cache row.
+- to_openbio_007.md: M5 Part A accepted; tidy-up is DELETE cleanup for the three Defect-1 sessions plus NOTES/TOUCHED; Part B `opendossier_*: ask` proposal held.

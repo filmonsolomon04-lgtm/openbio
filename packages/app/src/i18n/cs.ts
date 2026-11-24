@@ -1175,4 +1175,55 @@ export const dict = {
   "dialog.update.major.action.quit": "Aktualizovat při ukončení",
   "dialog.update.major.action.restart": "Restartovat a aktualizovat",
   "dialog.update.major.action.restartNow": "Restartovat nyní",
+  "openbio.brand": "OpenBio",
+  "openbio.wordmark.open": "Open",
+  "openbio.wordmark.bio": "Bio",
+  "openbio.picker.places": "Places",
+  "openbio.picker.recent": "Recent",
+  "openbio.picker.showHidden": "Show hidden",
+  "openbio.picker.up": "Up one folder",
+  "openbio.picker.noRecent": "No recent projects",
+  "openbio.picker.desktop": "Desktop",
+  "openbio.picker.documents": "Documents",
+  "openbio.picker.downloads": "Downloads",
+  "openbio.mode.label": "Agent or chat mode",
+  "openbio.mode.agent": "Agent",
+  "openbio.mode.chat": "Chat",
+  "openbio.mode.newChat": "New chat",
+  "openbio.prompt.agent": "Ask the agent to do something",
+  "openbio.prompt.chat": "Chat with the AI, no files touched",
+  "openbio.message.chatTag": "chat",
+  "openbio.model.badge": "OpenBio",
+  "openbio.recent.heading": "Recent Sessions",
+  "openbio.workflows.heading": "Drug Development Workflows",
+  "openbio.workflow.clinical.title": "Clinical & Safety",
+  "openbio.workflow.clinical.description":
+    "Draft or update CSPs, IBs, and DSUR/PSUR sections without breaking Section 14 numbers.",
+  "openbio.workflow.clinical.prompt":
+    "Help me draft or update a Clinical & Safety document. Target: CSP, IB, or DSUR/PSUR. I will share the current outline and source data; flag any Section 14 number conflicts before changing text.",
+  "openbio.workflow.regulatory.title": "Regulatory Affairs",
+  "openbio.workflow.regulatory.description":
+    "Build page-cited FDA/EMA HAQ responses, Type A/B/C briefing books, or USPI/SmPC label updates.",
+  "openbio.workflow.regulatory.prompt":
+    "Help me prepare a regulatory deliverable. Target: FDA/EMA HAQ response, Type A/B/C briefing book, or USPI/SmPC label update. Ask for the question or label section, then cite source pages for every claim.",
+  "openbio.workflow.nonclinical.title": "Nonclinical & Biostatistics",
+  "openbio.workflow.nonclinical.description":
+    "Check First-in-Human HED doses, safety margins, and ITT vs. PP table parity.",
+  "openbio.workflow.nonclinical.prompt":
+    "Help me check nonclinical and biostatistics assumptions. I need a First-in-Human HED dose, safety margins, and ITT vs. PP table parity review. Ask for the studies, doses, and tables to compare.",
+  "openbio.workflow.cmc.title": "CMC Quality",
+  "openbio.workflow.cmc.description":
+    "Review ICH Q1E shelf-life pooling and audit CoAs against Module 3.2 specifications.",
+  "openbio.workflow.cmc.prompt":
+    "Help me review CMC quality data. Check ICH Q1E shelf-life pooling and audit CoAs against Module 3.2 specifications. Ask for the batches, specifications, and stability data to verify.",
+  "openbio.workflow.heor.title": "Market Access & HEOR",
+  "openbio.workflow.heor.description":
+    "Structure AMCP v5.0 budget-impact inputs, GVD tables, and EU JCA evidence.",
+  "openbio.workflow.heor.prompt":
+    "Help me structure a Market Access & HEOR package. I need AMCP v5.0 budget-impact inputs, GVD tables, and EU JCA evidence. Ask for the model inputs and target market before drafting.",
+  "openbio.workflow.audit.title": "Dossier Audit & Gap Check",
+  "openbio.workflow.audit.description":
+    "Inspect workspace files for missing CTD sections, cross-reference mismatches, and QC gaps.",
+  "openbio.workflow.audit.prompt":
+    "Help me audit this dossier for gaps. Inspect the workspace files for missing CTD sections, cross-reference mismatches, and QC gaps, then return a prioritized checklist with file references.",
 }

@@ -1,50 +1,78 @@
-import { ScrollView } from "@opencode-ai/ui/scroll-view"
+import { createEffect, Show } from "solid-js"
+import { useDirectoryPicker } from "@/components/directory-picker"
+import { OpenBioWordmark } from "@/components/openbio-wordmark"
+import { useLanguage } from "@/context/language"
+import { ServerConnection } from "@/context/server"
+import { useTabs } from "@/context/tabs"
 import { createHomeController } from "./home/home-controller"
-import { createHomeProjectsController } from "./home/home-projects-controller"
-import { HomeUtilityNav } from "./home/home-projects-view"
-import { HomeProjects } from "./home/home-projects"
-import { createHomeScrollController } from "./home/home-scroll-controller"
-import { createHomeSessionSearchController } from "./home/home-session-search-controller"
-import { createHomeSessionsController } from "./home/home-sessions-controller"
-import { HomeSessions } from "./home/home-sessions"
+import { homeProjectDirectories } from "./layout/helpers"
 
 export function NewHome() {
   const home = createHomeController()
-  const projects = createHomeProjectsController(home)
-  const sessions = createHomeSessionsController(home)
-  const search = createHomeSessionSearchController(home, sessions)
-  const scroll = createHomeScrollController(sessions.data.groups)
+  const tabs = useTabs()
+  const language = useLanguage()
+  const pickDirectory = useDirectoryPicker()
+
+  let started = false
+
+  createEffect(() => {
+    if (started || !tabs.ready()) return
+    const conn = home.server.focused()
+    const project = home.project.newSession()
+    if (!conn || !project) return
+    started = true
+
+    const ctx = home.server.focusedContext()
+    ctx?.projects.open(project.worktree)
+    ctx?.projects.touch(project.worktree)
+    home.selection.set({ server: ServerConnection.key(conn), directory: project.worktree })
+
+    const existing = tabs.store.find((tab) => tab.type === "draft" && tab.directory === project.worktree)
+    if (existing) {
+      tabs.select(existing)
+      return
+    }
+    void tabs.newDraft({ server: ServerConnection.key(conn), directory: project.worktree })
+  })
+
+  const openProject = () => {
+    const conn = home.server.focused() ?? home.server.list()[0]
+    if (!conn) return
+    pickDirectory({
+      server: conn,
+      title: language.t("command.project.open"),
+      multiple: true,
+      onSelect: (result) => {
+        const directories = homeProjectDirectories(result)
+        home.project.add(conn, directories)
+        const directory = directories[0]
+        if (directory) home.project.openProjectNewSession(conn, directory)
+      },
+    })
+  }
+
   return (
-    <div
-      class={`
-        m-2 min-h-0 flex-1 self-stretch overflow-hidden rounded-[10px]
-        bg-v2-background-bg-base shadow-[var(--v2-elevation-raised)]
-      `}
+    <Show
+      when={home.project.list().length === 0}
+      fallback={<div data-component="openbio-home-redirect" class="size-full bg-v2-background-bg-base" />}
     >
-      <ScrollView
-        class="h-full [container-type:size]"
-        thumbContainer={scroll.viewport.thumbTrack}
-        thumbHoverTarget={scroll.viewport.hoverTarget}
-        viewportRef={scroll.viewport.setViewport}
-        onScroll={(event) => scroll.viewport.update(event.currentTarget.scrollTop)}
-        onWheel={scroll.viewport.containOuterWheel}
+      <div
+        data-component="openbio-home"
+        class="flex size-full min-h-0 flex-col items-center justify-center px-6 text-center"
       >
-        <div
-          class={`
-            mx-auto grid min-h-full w-full max-w-[1080px] grid-rows-[auto_minmax(0,1fr)_auto] gap-4 px-3
-            lg:grid-cols-[280px_minmax(0,720px)] lg:grid-rows-1 lg:gap-8 lg:px-6
-          `}
+        <OpenBioWordmark class="openbio-wordmark-hero" />
+        <p class="mt-6 max-w-[420px] text-14-regular text-v2-text-text-muted">
+          Open a project to start working with OpenBio.
+        </p>
+        <button
+          type="button"
+          data-action="home-add-project-row"
+          class="openbio-rail-action openbio-home-open-project mt-6"
+          onClick={openProject}
         >
-          <HomeProjects projects={projects} scroll={scroll} />
-          <HomeSessions sessions={sessions} search={search} scroll={scroll} />
-          <HomeUtilityNav
-            class="flex lg:hidden"
-            onOpenSettings={projects.utility.settings}
-            onOpenHelp={projects.utility.help}
-            language={projects.copy.language}
-          />
-        </div>
-      </ScrollView>
-    </div>
+          {language.t("command.project.open")}
+        </button>
+      </div>
+    </Show>
   )
 }

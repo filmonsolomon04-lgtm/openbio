@@ -191,6 +191,36 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         })
         return next
       },
+      replaceSessionTab(input: { server: ServerConnection.Key; from: string; to: string }) {
+        const next = { type: "session" as const, server: input.server, sessionId: input.to }
+        const existing = store.find((item) => tabKey(item) === tabKey(next))
+        if (existing) {
+          navigateTab(existing)
+          return
+        }
+        const index = store.findIndex(
+          (tab) => tab.type === "session" && tab.server === input.server && tab.sessionId === input.from,
+        )
+        const previous = store[index]
+        if (!previous || previous.type !== "session") {
+          navigateTab(next)
+          return
+        }
+        const oldKey = tabKey(previous)
+        void startTransition(() => {
+          setStore(
+            produce((tabs) => {
+              const current = tabs.findIndex(
+                (tab) => tab.type === "session" && tab.server === input.server && tab.sessionId === input.from,
+              )
+              if (current === -1) return
+              tabs[current] = next
+            }),
+          )
+          navigateTab(next)
+        })
+        memory.remove(oldKey)
+      },
       reorder(keys: string[]) {
         setStore(
           produce((tabs) => {
