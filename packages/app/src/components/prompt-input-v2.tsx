@@ -5,7 +5,7 @@ import { Icon } from "@opencode-ai/ui/v2/icon"
 import { KeybindV2 } from "@opencode-ai/ui/v2/keybind-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import type { ReferenceInfo } from "@opencode-ai/sdk/v2/client"
-import { createEffect, createMemo, on, Show, untrack } from "solid-js"
+import { createEffect, createMemo, onCleanup, on, Show, untrack } from "solid-js"
 import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { DialogSelectModelUnpaidV2 } from "@/components/dialog-select-model-unpaid-v2"
 import { OpenBioModeToggle } from "@/components/openbio-mode-toggle"
@@ -27,6 +27,14 @@ import { useSync } from "@/context/sync"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { useOpenBioPair, type OpenBioPairController } from "@/openbio/pair"
 import { applyPromptPrefill, promptPrefillRevision } from "@/openbio/handoff"
+import { buildConsultRoutingPreamble } from "@/openbio/virtual-team"
+import {
+  consumePromptFocus,
+  readConsult,
+  registerConsultActivator,
+  requestPromptFocus,
+} from "@/openbio/virtual-team-state"
+import { OpenBioConsultChip } from "@/openbio/virtual-team-drawer"
 import { showToast } from "@/utils/toast"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@opencode-ai/session-ui/v2/prompt-input"
 import {
@@ -56,6 +64,7 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   return (
     <div class="flex flex-col gap-3" data-component="openbio-composer" data-openbio-mode={mode()}>
       <OpenBioModeToggle controller={props.controller.openbio} />
+      <OpenBioConsultChip controller={props.controller.openbio} />
       <PromptInputV2
         controller={props.controller}
         borderUnderlay={props.borderUnderlay}
@@ -97,6 +106,13 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
   const prompt = props.state ?? usePrompt()
   const openbio = useOpenBioPair()
   let editor: HTMLDivElement | undefined
+
+  onCleanup(
+    registerConsultActivator(async () => {
+      if (openbio.mode() !== "plan") await openbio.select("plan")
+      window.setTimeout(() => requestPromptFocus(), 60)
+    }),
+  )
 
   const interaction = createPromptInputV2State()
   const mode = () => interaction[0].mode
@@ -231,6 +247,21 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
     onAbort: props.onAbort,
     onSubmit: props.onSubmit,
     model: props.controls.model.selection,
+    prepare: ({ prompt: current, text, agent }) => {
+      if (openbio.mode() !== "plan" || mode() === "shell") return { prompt: current, text, agent }
+      if (text.trimStart().startsWith("/")) return { prompt: current, text, agent }
+      const consult = readConsult(openbio.projectID())
+      if (!consult) return { prompt: current, text, agent }
+      const prefix = `${buildConsultRoutingPreamble(consult)}\n\n`
+      return {
+        prompt: [
+          { type: "text" as const, content: prefix, start: 0, end: prefix.length },
+          ...current,
+        ],
+        text: `${prefix}${text}`,
+        agent: "director",
+      }
+    },
   })
 
   const referenceDescription = (reference: ReferenceInfo) =>
@@ -435,6 +466,19 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
         focus: (cursor) => controller.restoreFocus(cursor),
       })
     })
+  })
+
+  createEffect(() => {
+    if (!consumePromptFocus()) return
+    let frames = 0
+    const attempt = () => {
+      if (!editor) {
+        if (frames++ < 120) requestAnimationFrame(attempt)
+        return
+      }
+      controller.restoreFocus(promptLength(prompt.current()))
+    }
+    requestAnimationFrame(attempt)
   })
 
   command.register("prompt-input", () => [

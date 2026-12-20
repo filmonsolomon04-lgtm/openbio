@@ -229,6 +229,11 @@ type PromptSubmitInput = {
   onAbort?: () => void
   onSubmit?: () => void
   model?: ModelSelection
+  prepare?: (input: { prompt: Prompt; text: string; agent: string }) => {
+    prompt: Prompt
+    text: string
+    agent: string
+  }
 }
 
 export function createPromptSubmit(input: PromptSubmitInput) {
@@ -347,6 +352,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
 
+    const prepared = input.prepare?.({ prompt: currentPrompt, text, agent: currentAgent.name })
+    const submitPrompt = prepared?.prompt ?? currentPrompt
+    const submitText = prepared?.text ?? text
+    const submitAgent = prepared?.agent ?? currentAgent.name
+
     input.addToHistory(currentPrompt, mode)
     input.resetHistoryNavigation()
 
@@ -402,7 +412,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (!session && isNewSession) {
       const created = await sdk()
         .api.session.create({
-          agent: currentAgent.name,
+          agent: submitAgent,
           model: { id: currentModel.id, providerID: currentModel.provider.id, variant },
           location: { directory: sessionDirectory },
         })
@@ -421,7 +431,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           if (!session) return
           if (shouldAutoAccept) permissionState.enableAutoAccept(session.id, sessionDirectory)
           local.session.promote(sessionDirectory, session.id, {
-            agent: currentAgent.name,
+            agent: submitAgent,
             model: { providerID: currentModel.provider.id, modelID: currentModel.id },
             variant: variant ?? null,
           })
@@ -445,11 +455,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       modelID: currentModel.id,
       providerID: currentModel.provider.id,
     }
-    const agent = currentAgent.name
+    const agent = submitAgent
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
-      prompt: currentPrompt,
+      prompt: submitPrompt,
       context,
       agent,
       model,
@@ -495,7 +505,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         .api.session.shell({
           sessionID: session.id,
           id: eventID,
-          command: text,
+          command: submitText,
           agent,
           model,
         })

@@ -11,6 +11,11 @@ import { isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/ser
 import { normalizeSessionInfo } from "@/utils/session"
 import { sessionHref } from "@/utils/session-route"
 import { queuePromptPrefill } from "./handoff"
+import {
+  DEFAULT_CONSULT_SCOPE,
+  readConsult,
+  setActiveConsultScope,
+} from "./virtual-team-state"
 
 export type OpenBioMode = "agent" | "plan" | "chat"
 
@@ -24,6 +29,7 @@ export type OpenBioPairController = {
   mode: Accessor<OpenBioMode>
   pair: Accessor<SessionPair>
   isDraft: Accessor<boolean>
+  projectID: Accessor<string | undefined>
   select: (mode: OpenBioMode, prefill?: string) => Promise<void>
   newChat: () => Promise<void>
   newPlan: () => Promise<void>
@@ -201,6 +207,8 @@ export function useOpenBioPair(): OpenBioPairController {
   const [search] = useSearchParams<{ draftId?: string }>()
   const state = useOpenBioMode()
 
+  createEffect(() => setActiveConsultScope(state.projectID()))
+
   // A draft (/new-session?draftId=…) is a brand new, empty conversation. It owns its
   // mode locally and must never open an existing paired session: doing so would
   // promote the fresh draft into the old session and show prior history.
@@ -355,7 +363,8 @@ export function useOpenBioPair(): OpenBioPairController {
   // Keep the agent selector aligned with the mode. Chat and Plan sessions always send to their own agent.
   createEffect(() => {
     const selected = mode()
-    const wanted = selected === "chat" ? "chat" : selected === "plan" ? "plan" : "build"
+    const consult = selected === "plan" ? readConsult(state.projectID() ?? DEFAULT_CONSULT_SCOPE) : null
+    const wanted = selected === "chat" ? "chat" : selected === "plan" ? (consult ? "director" : "plan") : "build"
     const agents = local.agent.list()
     if (!agents.some((agent) => agent.name === wanted)) return
     const current = local.agent.current()?.name
@@ -368,6 +377,7 @@ export function useOpenBioPair(): OpenBioPairController {
     mode,
     pair: currentPair,
     isDraft,
+    projectID: state.projectID,
     select,
     newChat: () => newPartner("chat"),
     newPlan: () => newPartner("plan"),
