@@ -147,7 +147,10 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
       return promptDesignPlaceholder(mode(), placeholder(), (key, params) =>
         language.t(key as Parameters<typeof language.t>[0], params as never),
       )
-    return language.t(openbio.mode() === "chat" ? "openbio.prompt.chat" : "openbio.prompt.agent")
+    const current = openbio.mode()
+    if (current === "chat") return language.t("openbio.prompt.chat")
+    if (current === "plan") return language.t("openbio.prompt.plan")
+    return language.t("openbio.prompt.agent")
   }
 
   const historyComments = () => {

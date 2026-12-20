@@ -381,7 +381,7 @@ html[data-color-scheme="dark"] .home-session-group-header > div {
   color: var(--v2-text-text-base);
 }
 
-/* Agent stays deep navy; Chat is unmistakably brass. */
+/* Agent stays deep navy; Plan is slate-teal and read-only; Chat is unmistakably brass. */
 [data-component="openbio-mode-toggle"] [data-openbio-mode] {
   border: 1px solid transparent;
 }
@@ -391,6 +391,13 @@ html[data-color-scheme="dark"] .home-session-group-header > div {
   color: #ffffff;
   border-color: var(--deep);
   box-shadow: 0 1px 2px rgba(9, 21, 28, 0.22);
+}
+
+[data-component="openbio-mode-toggle"] [data-openbio-mode="plan"][aria-pressed="true"] {
+  background-color: #1b3440;
+  color: #ffffff;
+  border-color: #1b3440;
+  box-shadow: 0 1px 2px rgba(27, 52, 64, 0.22);
 }
 
 [data-component="openbio-mode-toggle"] [data-openbio-mode="chat"][aria-pressed="true"] {
@@ -407,6 +414,30 @@ html[data-color-scheme="dark"] .home-session-group-header > div {
 [data-component="openbio-mode-toggle"] [data-action="openbio-new-chat"]:hover {
   background-color: var(--brass-tint);
   color: var(--brass);
+}
+
+[data-component="openbio-mode-toggle"] [data-action="openbio-new-plan"] {
+  color: #1b3440;
+}
+
+[data-component="openbio-mode-toggle"] [data-action="openbio-new-plan"]:hover {
+  background-color: rgba(27, 52, 64, 0.08);
+  color: #1b3440;
+}
+
+/* Plan mode keeps a distinct slate-teal border for read-only work. */
+[data-component="openbio-composer"][data-openbio-mode="plan"] [data-component="prompt-input-v2"] {
+  border: 1px solid #1b3440;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 3px rgba(27, 52, 64, 0.12),
+    0 2px 10px rgba(9, 21, 28, 0.04);
+}
+
+[data-component="openbio-composer"][data-openbio-mode="plan"] [data-component="prompt-input-v2"]:focus-within {
+  box-shadow:
+    0 0 0 3px rgba(27, 52, 64, 0.2),
+    0 2px 10px rgba(9, 21, 28, 0.06);
 }
 
 /* Chat mode keeps an unmistakable brass border accent on a crisp paper card. */
@@ -430,6 +461,12 @@ html[data-color-scheme="dark"] .home-session-group-header > div {
   color: var(--brass);
 }
 
+.openbio-plan-tag {
+  border-color: rgba(27, 52, 64, 0.42);
+  background-color: rgba(27, 52, 64, 0.08);
+  color: #1b3440;
+}
+
 /* Workstation simplification: hide developer, transition, and community noise. */
 [aria-label="Toggle debug tools"],
 header [class*="bg-icon-interactive-base"],
@@ -451,7 +488,7 @@ a.settings-v2-link {
   display: none !important;
 }
 
-/* The Agent | Chat toggle above the composer is the single mode switch. */
+/* The Agent | Plan | Chat toggle above the composer is the single mode switch. */
 [data-component="openbio-composer"] [aria-label="Choose agent"] {
   display: none !important;
 }

@@ -1052,11 +1052,12 @@ export function MessageTimeline(props: {
       const row = input.row()
       return row._tag === "AssistantPart" && row.previousAssistantPart
     }
-    const chatTagged = () => {
+    const messageTag = () => {
       const row = input.row()
-      if (openbio.mode() !== "chat") return false
-      if (row._tag === "UserMessage") return true
-      return row._tag === "AssistantPart" && !row.previousAssistantPart
+      const current = openbio.mode()
+      if (current !== "chat" && current !== "plan") return undefined
+      if (row._tag === "UserMessage") return current
+      if (row._tag === "AssistantPart" && !row.previousAssistantPart) return current
     }
 
     return (
@@ -1071,15 +1072,21 @@ export function MessageTimeline(props: {
           "pt-3": previousAssistantPart(),
         }}
       >
-        <Show when={chatTagged()}>
-          <div class="flex px-4 pb-1 pt-2 md:px-5" classList={{ "justify-end": input.row()._tag === "UserMessage" }}>
-            <span
-              data-slot="openbio-chat-tag"
-              class="openbio-chat-tag rounded-full border px-2 py-0.5 text-[10px] font-medium leading-4"
-            >
-              {language.t("openbio.message.chatTag")}
-            </span>
-          </div>
+        <Show when={messageTag()}>
+          {(tag) => (
+            <div class="flex px-4 pb-1 pt-2 md:px-5" classList={{ "justify-end": input.row()._tag === "UserMessage" }}>
+              <span
+                data-slot={tag() === "plan" ? "openbio-plan-tag" : "openbio-chat-tag"}
+                class={
+                  tag() === "plan"
+                    ? "openbio-plan-tag rounded-full border px-2 py-0.5 text-[10px] font-medium leading-4"
+                    : "openbio-chat-tag rounded-full border px-2 py-0.5 text-[10px] font-medium leading-4"
+                }
+              >
+                {language.t(tag() === "plan" ? "openbio.message.planTag" : "openbio.message.chatTag")}
+              </span>
+            </div>
+          )}
         </Show>
         <div data-component="session-turn" class="min-w-0 w-full relative" style={{ height: "auto" }}>
           {input.children}

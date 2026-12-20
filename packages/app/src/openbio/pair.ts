@@ -11,10 +11,11 @@ import { isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/ser
 import { normalizeSessionInfo } from "@/utils/session"
 import { sessionHref } from "@/utils/session-route"
 
-export type OpenBioMode = "agent" | "chat"
+export type OpenBioMode = "agent" | "plan" | "chat"
 
 export type SessionPair = {
   agent?: string
+  plan?: string
   chat?: string
 }
 
@@ -24,6 +25,7 @@ export type OpenBioPairController = {
   isDraft: Accessor<boolean>
   select: (mode: OpenBioMode) => Promise<void>
   newChat: () => Promise<void>
+  newPlan: () => Promise<void>
 }
 
 const PREFIX = "openbio.pair."
@@ -52,6 +54,7 @@ function load(projectID: string): SessionPair {
       if (parsed && typeof parsed === "object") {
         const value = parsed as Record<string, unknown>
         if (typeof value.agent === "string") pair = { ...pair, agent: value.agent }
+        if (typeof value.plan === "string") pair = { ...pair, plan: value.plan }
         if (typeof value.chat === "string") pair = { ...pair, chat: value.chat }
       }
     }
@@ -80,8 +83,9 @@ function loadLinks(projectID: string): Record<string, SessionPair> {
           const entry = value as Record<string, unknown>
           const pair: SessionPair = {}
           if (typeof entry.agent === "string") pair.agent = entry.agent
+          if (typeof entry.plan === "string") pair.plan = entry.plan
           if (typeof entry.chat === "string") pair.chat = entry.chat
-          if (pair.agent || pair.chat) links[id] = pair
+          if (pair.agent || pair.plan || pair.chat) links[id] = pair
         }
       }
     }
@@ -118,9 +122,11 @@ export function readPair(projectID: string): SessionPair {
 function linkPair(projectID: string, pair: SessionPair) {
   const next: SessionPair = {}
   if (pair.agent) next.agent = pair.agent
+  if (pair.plan) next.plan = pair.plan
   if (pair.chat) next.chat = pair.chat
   const links = { ...loadLinks(projectID) }
   if (next.agent) links[next.agent] = next
+  if (next.plan) links[next.plan] = next
   if (next.chat) links[next.chat] = next
   persist(projectID, next, links)
 }
@@ -135,7 +141,7 @@ function resolvePair(projectID: string, sessionID: string | undefined): SessionP
   // Track writes so every reader updates when the pair changes.
   revision()
   if (!sessionID) return project
-  if (project.agent === sessionID || project.chat === sessionID) return project
+  if (project.agent === sessionID || project.plan === sessionID || project.chat === sessionID) return project
   return loadLinks(projectID)[sessionID] ?? project
 }
 
@@ -171,8 +177,11 @@ export function useOpenBioMode() {
     const id = params.id
     const current = pair()
     if (id && current.chat === id) return "chat"
+    if (id && current.plan === id) return "plan"
     if (id && current.agent === id) return "agent"
-    if (id && sync().session.get(id)?.agent === "chat") return "chat"
+    const sessionAgent = id ? sync().session.get(id)?.agent : undefined
+    if (sessionAgent === "chat") return "chat"
+    if (sessionAgent === "plan") return "plan"
     return "agent"
   })
 
@@ -204,9 +213,10 @@ export function useOpenBioPair(): OpenBioPairController {
     const id = params.id
     const resolved = state.pair()
     if (!id) return resolved
-    if (resolved.agent === id || resolved.chat === id) return resolved
+    if (resolved.agent === id || resolved.plan === id || resolved.chat === id) return resolved
     const session = sync().session.get(id)
     if (session?.agent === "chat") return { chat: id }
+    if (session?.agent === "plan") return { plan: id }
     return { agent: id }
   }
 
@@ -214,7 +224,7 @@ export function useOpenBioPair(): OpenBioPairController {
     try {
       const created = normalizeSessionInfo(
         await sdk().api.session.create({
-          agent: mode === "chat" ? "chat" : "build",
+          agent: mode === "chat" ? "chat" : mode === "plan" ? "plan" : "build",
           location: { directory: sdk().directory },
         }),
       )
@@ -269,49 +279,43 @@ export function useOpenBioPair(): OpenBioPairController {
     if (!projectID) return
 
     const current = currentPair()
-    if (next === "chat") {
-      if (current.chat) {
-        const status = await verify(current.chat)
-        if (status === "present") {
-          open(current.chat)
-          return
-        }
-        if (status === "error") return
-      }
-      // A brand new chat session for this session, linked to its own agent half.
-      const created = await create("chat")
-      if (!created) return
-      linkPair(projectID, { agent: current.agent, chat: created.id })
-      open(created.id)
-      return
-    }
-
-    if (current.agent) {
-      const status = await verify(current.agent)
+    const existing = next === "chat" ? current.chat : next === "plan" ? current.plan : current.agent
+    if (existing) {
+      const status = await verify(existing)
       if (status === "present") {
-        open(current.agent)
+        open(existing)
         return
       }
       if (status === "error") return
     }
-    // A brand new agent session for this session, linked to its own chat half.
-    const created = await create("agent")
+    // A brand new session for this mode, linked to the other halves of this session's pair.
+    const created = await create(next)
     if (!created) return
-    linkPair(projectID, { agent: created.id, chat: current.chat })
+    linkPair(projectID, {
+      agent: current.agent,
+      plan: current.plan,
+      chat: current.chat,
+      [next]: created.id,
+    })
     open(created.id)
   }
 
-  const newChat = async () => {
+  const newPartner = async (mode: "plan" | "chat") => {
     if (isDraft()) {
-      setDraftMode("chat")
+      setDraftMode(mode)
       return
     }
     const projectID = state.projectID()
     if (!projectID) return
     const current = currentPair()
-    const created = await create("chat")
+    const created = await create(mode)
     if (!created) return
-    linkPair(projectID, { agent: current.agent, chat: created.id })
+    linkPair(projectID, {
+      agent: current.agent,
+      plan: current.plan,
+      chat: current.chat,
+      [mode]: created.id,
+    })
     open(created.id)
   }
 
@@ -326,24 +330,27 @@ export function useOpenBioPair(): OpenBioPairController {
     if (!session) return
     const project = load(projectID)
     revision()
-    if (project.agent === id || project.chat === id) return
+    if (project.agent === id || project.plan === id || project.chat === id) return
     const link = loadLinks(projectID)[id]
     if (link) {
       linkPair(projectID, link)
       return
     }
-    linkPair(projectID, session.agent === "chat" ? { chat: id } : { agent: id })
+    linkPair(
+      projectID,
+      session.agent === "chat" ? { chat: id } : session.agent === "plan" ? { plan: id } : { agent: id },
+    )
   })
 
-  // Keep the agent selector aligned with the mode. Chat sessions always send to the chat agent.
+  // Keep the agent selector aligned with the mode. Chat and Plan sessions always send to their own agent.
   createEffect(() => {
     const selected = mode()
-    const wanted = selected === "chat" ? "chat" : "build"
+    const wanted = selected === "chat" ? "chat" : selected === "plan" ? "plan" : "build"
     const agents = local.agent.list()
     if (!agents.some((agent) => agent.name === wanted)) return
     const current = local.agent.current()?.name
     if (current === wanted) return
-    if (selected === "agent" && current !== "chat") return
+    if (selected === "agent" && current !== "chat" && current !== "plan") return
     local.agent.set(wanted)
   })
 
@@ -352,6 +359,7 @@ export function useOpenBioPair(): OpenBioPairController {
     pair: currentPair,
     isDraft,
     select,
-    newChat,
+    newChat: () => newPartner("chat"),
+    newPlan: () => newPartner("plan"),
   }
 }

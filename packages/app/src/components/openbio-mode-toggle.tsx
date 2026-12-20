@@ -5,8 +5,9 @@ import type { OpenBioMode, OpenBioPairController } from "@/openbio/pair"
 
 const MODES = [
   { value: "agent" as const, label: "openbio.mode.agent" as const },
+  { value: "plan" as const, label: "openbio.mode.plan" as const },
   { value: "chat" as const, label: "openbio.mode.chat" as const },
-] satisfies Array<{ value: OpenBioMode; label: "openbio.mode.agent" | "openbio.mode.chat" }>
+] satisfies Array<{ value: OpenBioMode; label: "openbio.mode.agent" | "openbio.mode.plan" | "openbio.mode.chat" }>
 
 export function OpenBioModeToggle(props: { controller: OpenBioPairController }) {
   const language = useLanguage()
@@ -39,6 +40,24 @@ export function OpenBioModeToggle(props: { controller: OpenBioPairController }) 
           }}
         </For>
       </div>
+      <Show
+        when={
+          !props.controller.isDraft() &&
+          props.controller.mode() === "plan" &&
+          props.controller.pair().plan
+        }
+      >
+        <ButtonV2
+          data-action="openbio-new-plan"
+          type="button"
+          variant="ghost-muted"
+          size="normal"
+          icon="edit"
+          onClick={() => void props.controller.newPlan()}
+        >
+          {language.t("openbio.mode.newPlan")}
+        </ButtonV2>
+      </Show>
       <Show
         when={
           !props.controller.isDraft() &&

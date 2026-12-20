@@ -9,6 +9,7 @@ import { expectAppVisible } from "../utils/waits"
 const projectID = "proj_openbio_agent_chat"
 const agentSessionID = "ses_openbio_agent"
 const chatSessionPrefix = "ses_openbio_chat"
+const planSessionPrefix = "ses_openbio_plan"
 const newAgentSessionPrefix = "ses_openbio_agent_new"
 const model = { providerID: "mock", modelID: "mock-model" }
 
@@ -103,6 +104,7 @@ test.describe("OpenBio agent/chat toggle", () => {
     ])
 
     let chatCount = 0
+    let planCount = 0
     let agentCount = 0
     let messageCount = 0
 
@@ -149,6 +151,14 @@ test.describe("OpenBio agent/chat toggle", () => {
           return json(route, [
             { name: "build", mode: "primary", native: true, model },
             {
+              name: "plan",
+              description:
+                "Read-only strategy, planning, and draft review (reads workspace files, never edits or runs commands)",
+              mode: "primary",
+              native: false,
+              model,
+            },
+            {
               name: "chat",
               description: "Plain AI chat, no tools",
               mode: "primary",
@@ -162,12 +172,16 @@ test.describe("OpenBio agent/chat toggle", () => {
           const body = (route.request().postDataJSON() ?? {}) as Record<string, unknown>
           const agent = typeof body.agent === "string" ? body.agent : "chat"
           const id =
-            agent === "chat" ? `${chatSessionPrefix}_${++chatCount}` : `${newAgentSessionPrefix}_${++agentCount}`
+            agent === "chat"
+              ? `${chatSessionPrefix}_${++chatCount}`
+              : agent === "plan"
+                ? `${planSessionPrefix}_${++planCount}`
+                : `${newAgentSessionPrefix}_${++agentCount}`
           const session = {
             id,
             projectID,
             directory,
-            title: `${agent === "chat" ? "Chat" : "Agent"} ${id}`,
+            title: `${agent === "chat" ? "Chat" : agent === "plan" ? "Plan" : "Agent"} ${id}`,
             agent,
             time: { created: Date.now(), updated: Date.now() },
           }
@@ -241,6 +255,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       const composer = page.locator('[data-component="openbio-composer"]')
       const toggle = page.locator('[data-component="openbio-mode-toggle"]')
       const agent = toggle.locator('[data-openbio-mode="agent"]')
+      const plan = toggle.locator('[data-openbio-mode="plan"]')
       const chat = toggle.locator('[data-openbio-mode="chat"]')
       const input = composer.locator('[data-component="prompt-input-v2"]')
       const agentControl = page.locator('[aria-label="Choose agent"]')
@@ -276,6 +291,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       // Agent is the default mode, with the agent placeholder and no accent border.
       await expect(agent).toHaveAttribute("aria-pressed", "true")
       await expect(agent).toHaveCSS("background-color", "rgb(9, 21, 28)")
+      await expect(plan).toHaveAttribute("aria-pressed", "false")
       await expect(chat).toHaveAttribute("aria-pressed", "false")
       await expect(agentControl).toBeHidden()
       await expect(composer.locator('[data-action="prompt-model"]')).toBeVisible()
@@ -351,6 +367,66 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(page.getByText(/AGENT_HISTORY_MARKER/)).toHaveCount(0)
       expect(created.length).toBe(1)
 
+      // Switching to Plan creates a plan-locked session with read-only styling and its own history.
+      const planCreate = page.waitForRequest(
+        (candidate) => candidate.method() === "POST" && new URL(candidate.url()).pathname === "/session",
+      )
+      await plan.click()
+      await planCreate
+      const oldPlanSessionID = `${planSessionPrefix}_1`
+      await expect(page).toHaveURL(new RegExp(oldPlanSessionID))
+      await expect(tabs).toHaveCount(1)
+      await expect(plan).toHaveAttribute("aria-pressed", "true")
+      await expect(plan).toHaveCSS("background-color", "rgb(27, 52, 64)")
+      await expect(plan).toHaveCSS("color", "rgb(255, 255, 255)")
+      await expect(
+        composer.getByText("Plan strategy or review drafts (read-only, no files edited)", { exact: true }),
+      ).toBeVisible()
+      await expect(input).toHaveCSS("border-top-width", "1px")
+      await expect(input).toHaveCSS("border-top-color", "rgb(27, 52, 64)")
+      await expect(composer.locator('[data-action="openbio-new-plan"]')).toBeVisible()
+      await expect(agentControl).toContainText("plan")
+      await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/AGENT_HISTORY_MARKER/)).toHaveCount(0)
+      await expect
+        .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), `openbio.pair.${projectID}`))
+        .toEqual({ agent: agentSessionID, plan: oldPlanSessionID, chat: `${chatSessionPrefix}_1` })
+      expect(created.find((item) => item.sessionID === oldPlanSessionID)?.body).toMatchObject({ agent: "plan" })
+
+      const planRequest = await sendPrompt(page, "PLAN_HISTORY_MARKER review the strategy", oldPlanSessionID)
+      expect(planRequest.postDataJSON()).toMatchObject({ agent: "plan" })
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toBeVisible()
+      await expect(page.locator('[data-slot="openbio-plan-tag"]')).toHaveText("plan · read-only")
+      await expect(page.locator('[data-slot="openbio-plan-tag"]')).toHaveCSS("color", "rgb(27, 52, 64)")
+      expect(created.length).toBe(2)
+
+      // Agent, Chat, and Plan keep three separate histories and never create duplicate sessions.
+      await agent.click()
+      await expect(page).toHaveURL(new RegExp(agentSessionID))
+      await expect(tabs).toHaveCount(1)
+      await expect(agent).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByText(/AGENT_SENT_MARKER/)).toBeVisible()
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
+
+      await chat.click()
+      await expect(page).toHaveURL(new RegExp(`${chatSessionPrefix}_1`))
+      await expect(tabs).toHaveCount(1)
+      await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toBeVisible()
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
+
+      await plan.click()
+      await expect(page).toHaveURL(new RegExp(oldPlanSessionID))
+      await expect(tabs).toHaveCount(1)
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toBeVisible()
+      await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/AGENT_HISTORY_MARKER/)).toHaveCount(0)
+      expect(created.length).toBe(2)
+
+      // Return to Chat to verify all three modes survive a reload.
+      await chat.click()
+      await expect(page).toHaveURL(new RegExp(`${chatSessionPrefix}_1`))
+      await expect(chat).toHaveAttribute("aria-pressed", "true")
+
       // Chat history, mode, and the session pair survive a browser reload.
       await page.reload()
       await expectAppVisible(toggle)
@@ -361,7 +437,22 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toBeVisible()
       await expect
         .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), `openbio.pair.${projectID}`))
-        .toEqual({ agent: agentSessionID, chat: `${chatSessionPrefix}_1` })
+        .toEqual({ agent: agentSessionID, plan: oldPlanSessionID, chat: `${chatSessionPrefix}_1` })
+
+      // Plan mode and its separate history also survive reload.
+      await plan.click()
+      await expect(page).toHaveURL(new RegExp(oldPlanSessionID))
+      await expect(tabs).toHaveCount(1)
+      await expect(plan).toHaveAttribute("aria-pressed", "true")
+      await expect(
+        composer.getByText("Plan strategy or review drafts (read-only, no files edited)", { exact: true }),
+      ).toBeVisible()
+      await expect(input).toHaveCSS("border-top-width", "1px")
+      await expect(input).toHaveCSS("border-top-color", "rgb(27, 52, 64)")
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toBeVisible()
+      await expect(page.locator('[data-slot="openbio-plan-tag"]')).toHaveText("plan · read-only")
+      await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
+      expect(created.length).toBe(2)
 
       await agent.click()
       await expect(page).toHaveURL(new RegExp(agentSessionID))
@@ -384,7 +475,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect
         .poll(() => page.evaluate((key) => localStorage.getItem(key), `openbio.pair.${projectID}`))
         .toContain(`${chatSessionPrefix}_2`)
-      expect(created.length).toBe(2)
+      expect(created.length).toBe(3)
       await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
 
       // A stale saved chat session is discarded and replaced without landing on the not-found page.
@@ -392,7 +483,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(page).toHaveURL(new RegExp(agentSessionID))
       await page.evaluate(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), {
         key: `openbio.pair.${projectID}`,
-        value: { agent: agentSessionID, chat: "ses_openbio_stale_chat" },
+        value: { agent: agentSessionID, plan: oldPlanSessionID, chat: "ses_openbio_stale_chat" },
       })
       await page.reload()
       await expectAppVisible(toggle)
@@ -410,7 +501,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect
         .poll(() => page.evaluate((key) => localStorage.getItem(key), `openbio.pair.${projectID}`))
         .toContain(`${chatSessionPrefix}_3`)
-      expect(created.length).toBe(3)
+      expect(created.length).toBe(4)
 
       // The empty new-session screen uses the full-bleed program header and no watermark.
       await page.getByRole("button", { name: "New session", exact: true }).click()
@@ -433,6 +524,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(page.getByText(/AGENT_HISTORY_MARKER/)).toHaveCount(0)
       await expect(page.getByText(/AGENT_SENT_MARKER/)).toHaveCount(0)
       await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
       await expect.poll(async () => (await draftEditor.innerText()).trim()).toBe("")
 
       // The six real workflow cards render below the prompt and sit above the activity panel.
@@ -479,6 +571,21 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(draftRoot).toBeVisible()
       await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
       await expect(page.getByText(/AGENT_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
+      await expect.poll(async () => (await draftEditor.innerText()).trim()).toBe("")
+
+      // Plan mode is also draft-local and shows its own read-only placeholder and border.
+      const draftPlan = draftRoot.locator('button[data-openbio-mode="plan"]')
+      await draftPlan.click()
+      await expect(draftPlan).toHaveAttribute("aria-pressed", "true")
+      await expect(draftRoot.locator('[data-action="openbio-new-plan"]')).toHaveCount(0)
+      await expect(draftRoot).toBeVisible()
+      await expect(
+        composer.getByText("Plan strategy or review drafts (read-only, no files edited)", { exact: true }),
+      ).toBeVisible()
+      await expect(input).toHaveCSS("border-top-color", "rgb(27, 52, 64)")
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
       await expect.poll(async () => (await draftEditor.innerText()).trim()).toBe("")
 
       // Sending a message in Agent mode on the draft creates a brand new agent session.
@@ -524,12 +631,70 @@ test.describe("OpenBio agent/chat toggle", () => {
         .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), `openbio.pair.${projectID}`))
         .toEqual({ agent: newAgentSessionID, chat: newChatSessionID })
 
+      // Plan switching in the new session creates its own plan partner and never reuses the older plan.
+      const newPlanCreate = page.waitForRequest(
+        (candidate) => candidate.method() === "POST" && new URL(candidate.url()).pathname === "/session",
+      )
+      await plan.click()
+      await newPlanCreate
+      const newPlanSessionID = `${planSessionPrefix}_2`
+      await expect(page).toHaveURL(new RegExp(newPlanSessionID))
+      await expect(tabs).toHaveCount(2)
+      await expect(plan).toHaveAttribute("aria-pressed", "true")
+      await expect(
+        composer.getByText("Plan strategy or review drafts (read-only, no files edited)", { exact: true }),
+      ).toBeVisible()
+      await expect(input).toHaveCSS("border-top-color", "rgb(27, 52, 64)")
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/CHAT_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/AGENT_HISTORY_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/NEW_SESSION_MARKER/)).toHaveCount(0)
+      await expect
+        .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), `openbio.pair.${projectID}`))
+        .toEqual({ agent: newAgentSessionID, plan: newPlanSessionID, chat: newChatSessionID })
+      expect(created.find((item) => item.sessionID === newPlanSessionID)?.body).toMatchObject({ agent: "plan" })
+
+      const newPlanRequest = await sendPrompt(page, "NEW_PLAN_MARKER draft the plan", newPlanSessionID)
+      expect(newPlanRequest.postDataJSON()).toMatchObject({ agent: "plan" })
+      await expect(page.getByText(/NEW_PLAN_MARKER/)).toBeVisible()
+      await expect(page.locator('[data-slot="openbio-plan-tag"]')).toHaveText("plan · read-only")
+
+      // New plan replaces only the Plan half of the new session's pair.
+      const resetPlanCreate = page.waitForRequest(
+        (candidate) => candidate.method() === "POST" && new URL(candidate.url()).pathname === "/session",
+      )
+      await composer.locator('[data-action="openbio-new-plan"]').click()
+      await resetPlanCreate
+      const resetPlanSessionID = `${planSessionPrefix}_3`
+      await expect(page).toHaveURL(new RegExp(resetPlanSessionID))
+      await expect(tabs).toHaveCount(2)
+      await expect(plan).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByText(/NEW_PLAN_MARKER/)).toHaveCount(0)
+      await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
+      await expect
+        .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), `openbio.pair.${projectID}`))
+        .toEqual({ agent: newAgentSessionID, plan: resetPlanSessionID, chat: newChatSessionID })
+
       // The older session keeps its own pair.
       const links = await page.evaluate(
         (key) => JSON.parse(localStorage.getItem(key) ?? "{}"),
         `openbio.pairlinks.${projectID}`,
       )
-      expect(links[agentSessionID]).toEqual({ agent: agentSessionID, chat: `${chatSessionPrefix}_3` })
+      expect(links[agentSessionID]).toEqual({
+        agent: agentSessionID,
+        plan: oldPlanSessionID,
+        chat: `${chatSessionPrefix}_3`,
+      })
+      expect(links[oldPlanSessionID]).toEqual({
+        agent: agentSessionID,
+        plan: oldPlanSessionID,
+        chat: `${chatSessionPrefix}_3`,
+      })
+      expect(links[newAgentSessionID]).toEqual({
+        agent: newAgentSessionID,
+        plan: resetPlanSessionID,
+        chat: newChatSessionID,
+      })
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
