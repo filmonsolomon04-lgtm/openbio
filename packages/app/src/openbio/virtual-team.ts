@@ -161,6 +161,14 @@ export function isVirtualTeamId(value: unknown): value is VirtualTeamId {
   return typeof value === "string" && memberMap.has(value)
 }
 
+export function isVirtualTeamAgent(agent?: string): boolean {
+  return isVirtualTeamId(agent)
+}
+
+export function isPlanFamilyAgent(agent?: string): boolean {
+  return agent === "plan" || isVirtualTeamId(agent)
+}
+
 export function getVirtualTeamMember(id: string): VirtualTeamMember | undefined {
   return memberMap.get(id)
 }
@@ -214,6 +222,51 @@ export function formatConsultChipLabel(consult: VirtualTeamConsult | null | unde
   return `Consulting: ${members.map((member) => member.shortName).join(", ")} (via Elena) · read-only`
 }
 
+export function formatConsultRecipientLabel(consult: VirtualTeamConsult | null | undefined): string {
+  const normalized = normalizeConsult(consult)
+  if (!normalized) return ""
+  if (normalized.kind === "director") return "To Elena · Project Director"
+  const members = getVirtualTeamMembers(normalized.ids)
+  if (members.length === 1) {
+    const [member] = members
+    return `To ${member!.name} · ${member!.title} (via Elena)`
+  }
+  return `To ${members.map((member) => member.shortName).join(", ")} (via Elena)`
+}
+
+export type ParsedVirtualTeamConsultMessage = {
+  consult: VirtualTeamConsult
+  body: string
+}
+
+const CONSULT_BLOCK = /^\s*\[Virtual Team Consult\]\r?\n([\s\S]*?)\r?\n\[\/Virtual Team Consult\](?:\r?\n)*/
+
+export function parseVirtualTeamConsultMessage(rawText: string): ParsedVirtualTeamConsultMessage | null {
+  if (!rawText || !rawText.trimStart().startsWith("[Virtual Team Consult]")) return null
+  const match = rawText.match(CONSULT_BLOCK)
+  if (!match) return null
+
+  const header = match[1] ?? ""
+  let consult: VirtualTeamConsult | null = null
+  if (/^Requested lead\s*:/m.test(header)) {
+    consult = { kind: "director" }
+  } else {
+    const recipients = header.match(/^Requested specialists?\s*:\s*(.+)$/m)?.[1] ?? ""
+    const ids: VirtualTeamId[] = []
+    for (const item of recipients.matchAll(/\(([a-z0-9-]+)\)/g)) {
+      const id = item[1]
+      if (isVirtualTeamId(id) && id !== "director") ids.push(id)
+    }
+    consult = normalizeConsult({ kind: "specialists", ids })
+  }
+  if (!consult) return null
+
+  return {
+    consult,
+    body: rawText.slice(match[0].length),
+  }
+}
+
 export function buildConsultRoutingPreamble(consult: VirtualTeamConsult | null | undefined): string {
   const normalized = normalizeConsult(consult)
   if (!normalized) return ""
@@ -222,7 +275,7 @@ export function buildConsultRoutingPreamble(consult: VirtualTeamConsult | null |
   if (normalized.kind === "director") {
     lines.push("Requested lead: Elena (director) · Project Director.")
     lines.push(
-      "You are Elena, Project Director. Answer directly or coordinate freely across the read-only Virtual Team as needed. Present clearly attributed findings and finish with prioritized recommendations ready for Send to Agent →.",
+      "You are Elena, Project Director. On an open-ended or early-stage strategic request, respond directly first: give a concise initial strategic assessment (flagging critical regulatory, CMC, clinical, and nonclinical considerations), ask 3–5 sharp practical clarifying questions to align on scope and assumptions, and propose which specific specialists to involve next, then wait for the user's go-ahead. Do NOT immediately launch parallel task subagent calls before aligning with the user. Only delegate immediately when the user explicitly asks to consult specific specialists or run a team review right now, or when specialists were explicitly selected in the Team drawer. Keep any GUARDRAILS.md or skills/ check lightweight (a single quick glob if needed) and do not explore unrelated repo files. Finish with prioritized recommendations ready for Send to Agent →.",
     )
   } else {
     const members = getVirtualTeamMembers(normalized.ids)
@@ -230,7 +283,7 @@ export function buildConsultRoutingPreamble(consult: VirtualTeamConsult | null |
       const [member] = members
       lines.push(`Requested specialist: ${member!.name} (${member!.id}) · ${member!.title}.`)
       lines.push(
-        `You are Elena (director), Project Director. Delegate this request specifically to ${member!.id} (${member!.name} · ${member!.title}) using the task tool. Present ${member!.name}'s findings clearly attributed and finish with prioritized recommendations ready for Send to Agent →.`,
+        `You are Elena (director), Project Director. Delegate directly to the exact requested specialist: use the task tool with subagent_type "${member!.id}" (${member!.name} · ${member!.title}). Synthesize clearly attributed findings and finish with prioritized recommendations ready for Send to Agent →.`,
       )
     } else {
       const roster = members
@@ -239,7 +292,7 @@ export function buildConsultRoutingPreamble(consult: VirtualTeamConsult | null |
       const ids = members.map((member) => member.id).join(", ")
       lines.push(`Requested specialists: ${roster}.`)
       lines.push(
-        `You are Elena (director), Project Director. Convene exactly these specialist IDs via the task tool: ${ids}. Present a clearly attributed section per specialist and finish with prioritized recommendations ready for Send to Agent →.`,
+        `You are Elena (director), Project Director. Delegate directly to exactly these specialist IDs via the task tool: ${ids}. Present a clearly attributed section per specialist and finish with prioritized recommendations ready for Send to Agent →.`,
       )
     }
   }

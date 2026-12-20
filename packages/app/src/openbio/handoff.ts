@@ -1,8 +1,18 @@
 import type { Message, Part } from "@opencode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import type { Prompt } from "@/context/prompt-state"
+import { isPlanFamilyAgent } from "./virtual-team"
 
 export const HANDOFF_TEXT_LIMIT = 1200
+
+export function resolveHandoffMode(input: {
+  agent?: string
+  mode: "agent" | "plan" | "chat"
+}): "agent" | "plan" | "chat" {
+  if (input.agent === "chat") return "chat"
+  if (isPlanFamilyAgent(input.agent)) return "plan"
+  return input.mode
+}
 
 export type HandoffLabels = {
   planToAgentPrefix: string

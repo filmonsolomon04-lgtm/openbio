@@ -25,6 +25,7 @@ import {
   MessageDivider,
   Part as MessagePart,
   partDefaultOpen,
+  renderable,
   type UserActions,
 } from "@opencode-ai/session-ui/message-part"
 import { DiffChanges } from "@opencode-ai/ui/diff-changes"
@@ -68,8 +69,21 @@ import {
   collectAgentSummary,
   formatAgentReviewPrompt,
   formatPlanToAgentPrompt,
+  resolveHandoffMode,
   type HandoffLabels,
 } from "@/openbio/handoff"
+import {
+  getVirtualTeamMember,
+  isVirtualTeamAgent,
+  parseVirtualTeamConsultMessage,
+  type VirtualTeamMember,
+} from "@/openbio/virtual-team"
+import {
+  VirtualTeamAssistantHeader,
+  VirtualTeamConsultRecipientBadge,
+  VirtualTeamTaskCard,
+  virtualTeamTaskMember,
+} from "@/openbio/virtual-team-stream"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useSessionArchive } from "@/pages/session/session-archive"
 import { useServerSDK } from "@/context/server-sdk"
@@ -1029,6 +1043,11 @@ export function MessageTimeline(props: {
   }
 
   const renderAssistantHandoff = (row: Accessor<TimelineRowMap["AssistantPart"]>) => {
+    const handoffMode = (id: string) =>
+      resolveHandoffMode({
+        agent: messageByID().get(id)?.agent,
+        mode: openbio.mode(),
+      })
     const ids = createMemo(() => {
       const current = row()
       const mode = openbio.mode()
@@ -1039,16 +1058,23 @@ export function MessageTimeline(props: {
           ? [group.ref.messageID]
           : [...new Set(group.refs.map((ref) => ref.messageID))]
       const key = `assistant-part:${current.userMessageID}:${group.key}`
-      return messageIDs.filter(
-        (id) => assistantLastRowKey().get(id) === key && messageByID().get(id)?.role === "assistant",
-      )
+      return messageIDs.filter((id) => {
+        if (assistantLastRowKey().get(id) !== key) return false
+        const message = messageByID().get(id)
+        if (message?.role !== "assistant") return false
+        const resolved = handoffMode(id)
+        return resolved === "plan" || resolved === "agent"
+      })
     })
     return (
       <Show when={ids().length > 0}>
         <div data-slot="openbio-handoff-actions" class="flex flex-wrap items-center gap-2 pt-1">
           <For each={ids()}>
             {(id) => {
-              const current = () => (openbio.mode() === "plan" ? "plan" : "agent")
+              const current = () => {
+                const resolved = handoffMode(id)
+                return resolved === "plan" ? "plan" : "agent"
+              }
               const target = () => (current() === "plan" ? "agent" : "plan")
               return (
                 <button
@@ -1113,26 +1139,58 @@ export function MessageTimeline(props: {
       if (!item) return
       return partDefaultOpen(item, settings.general.shellToolPartsExpanded(), settings.general.editToolPartsExpanded())
     })
+    const assistantMember = createMemo<VirtualTeamMember | undefined>(() => {
+      const current = message()
+      if (!current || current.role !== "assistant" || !isVirtualTeamAgent(current.agent)) return
+      return getVirtualTeamMember(current.agent)
+    })
+    const assistantHeaderMember = createMemo<VirtualTeamMember | undefined>(() => {
+      const currentMessage = message()
+      const member = assistantMember()
+      const group = row().group
+      if (!currentMessage || !member || group.type !== "part") return
+      if (group.ref.messageID !== currentMessage.id) return
+      const first = getMsgParts(currentMessage.id).find((item) =>
+        renderable(item, settings.general.showReasoningSummaries()),
+      )
+      if (!first || first.id !== group.ref.partID) return
+      return member
+    })
+    const taskMember = createMemo<VirtualTeamMember | undefined>(() => {
+      const item = part()
+      if (!item || item.type !== "tool") return
+      return virtualTeamTaskMember(item)
+    })
 
     return (
       <>
+        <Show when={assistantHeaderMember()}>
+          {(member) => <VirtualTeamAssistantHeader member={member()} />}
+        </Show>
         <Show when={message()}>
           {(message) => (
             <Show when={part()}>
               {(part) => (
-                <MessagePart
-                  part={part()}
-                  message={message()}
-                  showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
-                  turnDurationMs={turnDurationMs(row().userMessageID)}
-                  useV2Actions={settings.general.newLayoutDesigns()}
-                  defaultOpen={defaultOpen()}
-                  toolOpen={toolOpen[part().id] ?? defaultOpen()}
-                  onToolOpenChange={(open) => setToolOpen(part().id, open)}
-                  deferToolContent
-                  virtualizeDiff={false}
-                  onContentRendered={onSizeChange}
-                />
+                <Show
+                  when={taskMember()}
+                  fallback={
+                    <MessagePart
+                      part={part()}
+                      message={message()}
+                      showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
+                      turnDurationMs={turnDurationMs(row().userMessageID)}
+                      useV2Actions={settings.general.newLayoutDesigns()}
+                      defaultOpen={defaultOpen()}
+                      toolOpen={toolOpen[part().id] ?? defaultOpen()}
+                      onToolOpenChange={(open) => setToolOpen(part().id, open)}
+                      deferToolContent
+                      virtualizeDiff={false}
+                      onContentRendered={onSizeChange}
+                    />
+                  }
+                >
+                  {(member) => <VirtualTeamTaskCard part={part() as ToolPart} member={member()} />}
+                </Show>
               )}
             </Show>
           )}
@@ -1244,6 +1302,21 @@ export function MessageTimeline(props: {
       }
       case "UserMessage": {
         const userMessageRow = row as Accessor<TimelineRowByTag<"UserMessage">>
+        const rawParts = createMemo(() => getMsgParts(userMessageRow().userMessageID))
+        const parsedConsult = createMemo(() => {
+          const textPart = rawParts().find((part) => part.type === "text" && !part.synthetic)
+          if (!textPart || textPart.type !== "text") return
+          const parsed = parseVirtualTeamConsultMessage(textPart.text)
+          if (!parsed) return
+          return { ...parsed, textPartID: textPart.id }
+        })
+        const displayParts = createMemo(() => {
+          const parsed = parsedConsult()
+          if (!parsed) return rawParts()
+          return rawParts().map((part) =>
+            part.type === "text" && part.id === parsed.textPartID ? { ...part, text: parsed.body } : part,
+          )
+        })
         const message = createMemo(() => {
           const m = messageByID().get(userMessageRow().userMessageID)
           if (m?.role === "user") return m
@@ -1258,9 +1331,12 @@ export function MessageTimeline(props: {
               {(message) => (
                 <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
                   <div data-slot="session-turn-message-content" aria-live="off">
+                    <Show when={parsedConsult()}>
+                      {(parsed) => <VirtualTeamConsultRecipientBadge consult={parsed().consult} />}
+                    </Show>
                     <Message
                       message={message()}
-                      parts={getMsgParts(userMessageRow().userMessageID)}
+                      parts={displayParts()}
                       actions={props.actions}
                       useV2Actions={settings.general.newLayoutDesigns()}
                       comments={messageComments()}

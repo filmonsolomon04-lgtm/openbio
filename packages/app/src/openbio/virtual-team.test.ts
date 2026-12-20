@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
+import { nextAdoptedPair, sessionPairCategory } from "./pair"
 import {
   applyConsultRouting,
   buildConsultRoutingPreamble,
   formatConsultChipLabel,
   formatConsultLabel,
+  formatConsultRecipientLabel,
   getVirtualTeamMember,
   getVirtualTeamMembers,
+  isPlanFamilyAgent,
+  isVirtualTeamAgent,
   normalizeConsult,
+  parseVirtualTeamConsultMessage,
   VIRTUAL_TEAM_MEMBERS,
   type VirtualTeamId,
 } from "./virtual-team"
@@ -50,9 +55,61 @@ describe("virtual team registry", () => {
     const agentIds = VIRTUAL_TEAM_MEMBERS.map((member) => member.id)
     for (const id of agentIds) expect(config.agent?.[id]).toBeDefined()
     expect(config.agent?.director).toMatchObject({ mode: "all", model: "opencode-go/glm-5.3" })
+    expect(JSON.stringify(config.agent?.director)).toContain("clarifying questions")
+    expect(JSON.stringify(config.agent?.director)).toContain("Do NOT immediately launch parallel")
     for (const id of agentIds.filter((id) => id !== "director")) {
       expect(config.agent?.[id]).toMatchObject({ mode: "subagent", model: "opencode-go/glm-5.3" })
     }
+  })
+
+  test("classifies Virtual Team and Plan-family agents", () => {
+    for (const id of EXPECTED_IDS) {
+      expect(isVirtualTeamAgent(id)).toBe(true)
+      expect(isPlanFamilyAgent(id)).toBe(true)
+      expect(sessionPairCategory(id)).toBe("plan")
+    }
+    expect(isVirtualTeamAgent("plan")).toBe(false)
+    expect(isPlanFamilyAgent("plan")).toBe(true)
+    expect(sessionPairCategory("plan")).toBe("plan")
+    expect(sessionPairCategory("chat")).toBe("chat")
+    expect(sessionPairCategory("build")).toBe("agent")
+    for (const agent of ["build", "chat", "general", "explore", undefined, ""]) {
+      expect(isVirtualTeamAgent(agent)).toBe(false)
+      expect(isPlanFamilyAgent(agent)).toBe(false)
+    }
+  })
+
+  test("keeps fresh Agent pairs isolated while director sessions adopt the Plan slot", () => {
+    const previous = { agent: "old-agent", plan: "old-plan", chat: "old-chat" }
+
+    // A brand-new unlinked Agent session starts a fresh pair and clears inherited chat/plan IDs.
+    expect(
+      nextAdoptedPair({
+        sessionID: "new-agent",
+        sessionAgent: "build",
+        current: previous,
+      }),
+    ).toEqual({ agent: "new-agent" })
+
+    // A director session restores its existing active pair and moves only the plan slot.
+    expect(
+      nextAdoptedPair({
+        sessionID: "director-session",
+        sessionAgent: "director",
+        current: previous,
+        link: { agent: "agent-session", plan: "old-plan", chat: "chat-session" },
+      }),
+    ).toEqual({ agent: "agent-session", plan: "director-session", chat: "chat-session" })
+
+    // A corrupt old link that stored director as agent is repaired without ever overwriting agent with director.
+    expect(
+      nextAdoptedPair({
+        sessionID: "director-session",
+        sessionAgent: "director",
+        current: previous,
+        link: { agent: "director-session" },
+      }),
+    ).toEqual({ plan: "director-session" })
   })
 
   test("looks up members and normalizes consult selections", () => {
@@ -86,23 +143,61 @@ describe("virtual team registry", () => {
       formatConsultChipLabel({ kind: "specialists", ids: ["sophie-reg", "jenny-md", "bob-biostats"] }),
     ).toBe("Consulting: Sophie, Jenny MD, Bob (via Elena) · read-only")
     expect(formatConsultLabel(null)).toBe("")
+    expect(formatConsultRecipientLabel({ kind: "director" })).toBe("To Elena · Project Director")
+    expect(formatConsultRecipientLabel({ kind: "specialists", ids: ["bob-biostats"] })).toBe(
+      "To Bob · Biostatistician (via Elena)",
+    )
+    expect(
+      formatConsultRecipientLabel({ kind: "specialists", ids: ["sophie-reg", "jenny-md", "bob-biostats"] }),
+    ).toBe("To Sophie, Jenny MD, Bob (via Elena)")
   })
 
-  test("builds structured director, single-specialist, and multi-specialist routing preambles", () => {
+  test("parses consult preambles out of user messages without touching ordinary messages", () => {
+    const director = parseVirtualTeamConsultMessage(
+      applyConsultRouting({ kind: "director" }, "Help me frame the pre-IND plan."),
+    )
+    expect(director?.consult).toEqual({ kind: "director" })
+    expect(director?.body).toBe("Help me frame the pre-IND plan.")
+
+    const single = parseVirtualTeamConsultMessage(
+      applyConsultRouting({ kind: "specialists", ids: ["bob-biostats"] }, "Review the SAP."),
+    )
+    expect(single?.consult).toEqual({ kind: "specialists", ids: ["bob-biostats"] })
+    expect(single?.body).toBe("Review the SAP.")
+
+    const multi = parseVirtualTeamConsultMessage(
+      applyConsultRouting(
+        { kind: "specialists", ids: ["sophie-reg", "jenny-md", "bob-biostats"] },
+        "Run a combined review.",
+      ),
+    )
+    expect(multi?.consult).toEqual({ kind: "specialists", ids: ["sophie-reg", "jenny-md", "bob-biostats"] })
+    expect(multi?.body).toBe("Run a combined review.")
+    expect(JSON.stringify({ director, single, multi })).not.toContain("[Virtual Team Consult]")
+
+    expect(parseVirtualTeamConsultMessage("An ordinary message with [brackets].")).toBeNull()
+    expect(parseVirtualTeamConsultMessage("[Virtual Team Consult]\nmalformed")).toBeNull()
+  })
+
+  test("builds structured collaborative and explicit-specialist routing preambles", () => {
     const direct = buildConsultRoutingPreamble({ kind: "director" })
     expect(direct).toContain("Requested lead: Elena (director)")
-    expect(direct).toContain("Answer directly or coordinate freely")
+    expect(direct).toContain("respond directly first")
+    expect(direct).toContain("clarifying questions")
+    expect(direct).toContain("Do NOT immediately launch parallel task subagent calls")
     expect(direct).toContain("Send to Agent")
 
     const single = buildConsultRoutingPreamble({ kind: "specialists", ids: ["bob-biostats"] })
     expect(single).toContain("Requested specialist: Bob (bob-biostats)")
-    expect(single).toContain("Delegate this request specifically to bob-biostats")
+    expect(single).toContain('subagent_type "bob-biostats"')
+    expect(single).toContain("Delegate directly to the exact requested specialist")
     expect(single).toContain("Send to Agent")
 
     const multi = buildConsultRoutingPreamble({
       kind: "specialists",
       ids: ["sophie-reg", "jenny-md", "bob-biostats"],
     })
+    expect(multi).toContain("Delegate directly to exactly these specialist IDs")
     expect(multi).toContain("sophie-reg")
     expect(multi).toContain("jenny-md")
     expect(multi).toContain("bob-biostats")

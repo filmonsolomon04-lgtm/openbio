@@ -16,6 +16,7 @@ import {
   readConsult,
   setActiveConsultScope,
 } from "./virtual-team-state"
+import { isPlanFamilyAgent } from "./virtual-team"
 
 export type OpenBioMode = "agent" | "plan" | "chat"
 
@@ -142,6 +143,29 @@ export function writePair(projectID: string, patch: Partial<SessionPair>) {
   linkPair(projectID, { ...load(projectID), ...patch })
 }
 
+export function sessionPairCategory(agent?: string): keyof SessionPair {
+  return agent === "chat" ? "chat" : isPlanFamilyAgent(agent) ? "plan" : "agent"
+}
+
+export function nextAdoptedPair(input: {
+  sessionID: string
+  sessionAgent?: string
+  current?: SessionPair
+  link?: SessionPair
+}): SessionPair {
+  const category = sessionPairCategory(input.sessionAgent)
+  if (!input.link) {
+    const fresh: SessionPair = {}
+    fresh[category] = input.sessionID
+    return fresh
+  }
+  const next: SessionPair = { ...input.link, [category]: input.sessionID }
+  if (category !== "agent" && next.agent === input.sessionID) delete next.agent
+  if (category === "chat" && next.plan === input.sessionID) delete next.plan
+  if (category === "plan" && next.chat === input.sessionID) delete next.chat
+  return next
+}
+
 // The pair the session on screen belongs to.
 function resolvePair(projectID: string, sessionID: string | undefined): SessionPair {
   const project = load(projectID)
@@ -183,12 +207,12 @@ export function useOpenBioMode() {
   const mode = createMemo<OpenBioMode>(() => {
     const id = params.id
     const current = pair()
+    const sessionAgent = id ? sync().session.get(id)?.agent : undefined
+    if (sessionAgent === "chat") return "chat"
+    if (isPlanFamilyAgent(sessionAgent)) return "plan"
     if (id && current.chat === id) return "chat"
     if (id && current.plan === id) return "plan"
     if (id && current.agent === id) return "agent"
-    const sessionAgent = id ? sync().session.get(id)?.agent : undefined
-    if (sessionAgent === "chat") return "chat"
-    if (sessionAgent === "plan") return "plan"
     return "agent"
   })
 
@@ -222,10 +246,19 @@ export function useOpenBioPair(): OpenBioPairController {
     const id = params.id
     const resolved = state.pair()
     if (!id) return resolved
-    if (resolved.agent === id || resolved.plan === id || resolved.chat === id) return resolved
     const session = sync().session.get(id)
-    if (session?.agent === "chat") return { chat: id }
-    if (session?.agent === "plan") return { plan: id }
+    const sessionCategory = session ? sessionPairCategory(session.agent) : undefined
+    const category: "plan" | "chat" | undefined = sessionCategory === "agent" ? undefined : sessionCategory
+    if (category) {
+      if (resolved.agent === id) {
+        const cleaned: SessionPair = { ...resolved, [category]: id }
+        delete cleaned.agent
+        return cleaned
+      }
+      if (resolved[category] === id) return resolved
+      return { [category]: id }
+    }
+    if (resolved.agent === id || resolved.plan === id || resolved.chat === id) return resolved
     return { agent: id }
   }
 
@@ -346,18 +379,19 @@ export function useOpenBioPair(): OpenBioPairController {
     if (!projectID || !id) return
     const session = sync().session.get(id)
     if (!session) return
+    const category = sessionPairCategory(session.agent)
     const project = load(projectID)
     revision()
-    if (project.agent === id || project.plan === id || project.chat === id) return
     const link = loadLinks(projectID)[id]
-    if (link) {
-      linkPair(projectID, link)
-      return
-    }
-    linkPair(
-      projectID,
-      session.agent === "chat" ? { chat: id } : session.agent === "plan" ? { plan: id } : { agent: id },
-    )
+    if (project[category] === id && !(category !== "agent" && project.agent === id)) return
+    const next = nextAdoptedPair({
+      sessionID: id,
+      sessionAgent: session.agent,
+      current: project,
+      link,
+    })
+    if (next.agent === project.agent && next.plan === project.plan && next.chat === project.chat) return
+    linkPair(projectID, next)
   })
 
   // Keep the agent selector aligned with the mode. Chat and Plan sessions always send to their own agent.

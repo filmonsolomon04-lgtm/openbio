@@ -10,6 +10,7 @@ import {
   type HandoffLabels,
 } from "@/openbio/handoff"
 import type { OpenBioMode, OpenBioPairController } from "@/openbio/pair"
+import { isPlanFamilyAgent } from "@/openbio/virtual-team"
 
 const MODES = [
   { value: "agent" as const, label: "openbio.mode.agent" as const },
@@ -30,9 +31,14 @@ export function OpenBioModeToggle(props: { controller: OpenBioPairController }) 
     emptySummary: language.t("openbio.handoff.emptySummary"),
   })
 
-  const agentSessionID = createMemo(() =>
-    props.controller.mode() === "plan" && !props.controller.isDraft() ? props.controller.pair().agent : undefined,
-  )
+  const agentSessionID = createMemo(() => {
+    if (props.controller.mode() !== "plan" || props.controller.isDraft()) return undefined
+    const id = props.controller.pair().agent
+    if (!id) return undefined
+    const agent = sync().session.get(id)?.agent
+    if (agent === "chat" || isPlanFamilyAgent(agent)) return undefined
+    return id
+  })
   const hasAgentSummary = createMemo(() => {
     const id = agentSessionID()
     if (!id) return false

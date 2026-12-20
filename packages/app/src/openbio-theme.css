@@ -1639,3 +1639,239 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   background: rgba(27, 52, 64, 0.12);
   outline: none;
 }
+
+/* VT1.3: clean consult recipient badges, Elena headers, and specialist stream cards. */
+.openbio-consult-recipient-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 6px;
+}
+
+.openbio-consult-recipient {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(27, 52, 64, 0.22);
+  border-radius: 9999px;
+  background: rgba(27, 52, 64, 0.07);
+  padding: 3px 9px 3px 5px;
+  color: #1b3440;
+  font-family: var(--openbio-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.openbio-consult-recipient-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.openbio-consult-recipient-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-inline-start: -5px;
+  border: 1.5px solid #ffffff;
+  border-radius: 9999px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.openbio-consult-recipient-avatar:first-child {
+  margin-inline-start: 0;
+}
+
+.openbio-consult-recipient-avatar .openbio-team-avatar {
+  width: 100% !important;
+  height: 100% !important;
+  border: 0;
+}
+
+.openbio-consult-recipient-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-assistant-header {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 9px;
+  margin: 4px 0 8px;
+  border: 1px solid #e2e5e9;
+  border-inline-start: 3px solid #c9a75a;
+  border-radius: 10px;
+  background: #f8f9fb;
+  padding: 7px 10px;
+  color: #09151c;
+}
+
+.openbio-assistant-identity {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.openbio-assistant-name {
+  font-family: var(--openbio-serif);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: #09151c;
+}
+
+.openbio-assistant-role {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #1b3440;
+}
+
+.openbio-specialist-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  border: 1px solid rgba(138, 106, 31, 0.22);
+  border-radius: 9999px;
+  background: #faf6ec;
+  padding: 2px 8px;
+  color: #8a6a1f;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.openbio-specialist-card {
+  margin: 4px 0 8px;
+  overflow: hidden;
+  border: 1px solid #dce3e7;
+  border-radius: 12px;
+  background: #f8f9fb;
+  box-shadow: 0 1px 2px rgba(9, 21, 28, 0.03);
+}
+
+.openbio-specialist-card-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  transition: background-color 120ms ease;
+}
+
+.openbio-specialist-card-summary::-webkit-details-marker {
+  display: none;
+}
+
+.openbio-specialist-card-summary:hover,
+.openbio-specialist-card-summary:focus-visible {
+  background: #faf6ec;
+  outline: none;
+}
+
+.openbio-specialist-card-identity {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.openbio-specialist-card-name {
+  font-family: var(--openbio-serif);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: #09151c;
+}
+
+.openbio-specialist-card-role {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #1b3440;
+}
+
+.openbio-specialist-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-inline-start: auto;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.openbio-specialist-status-running {
+  border-color: rgba(27, 52, 64, 0.22);
+  background: rgba(27, 52, 64, 0.08);
+  color: #1b3440;
+}
+
+.openbio-specialist-status-complete {
+  border-color: rgba(21, 128, 61, 0.2);
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.openbio-specialist-status-interrupted {
+  border-color: rgba(138, 106, 31, 0.22);
+  background: #faf6ec;
+  color: #8a6a1f;
+}
+
+.openbio-specialist-status-failed {
+  border-color: rgba(185, 28, 28, 0.2);
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.openbio-specialist-chevron {
+  flex-shrink: 0;
+  color: #7e8790;
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 140ms ease;
+}
+
+.openbio-specialist-card[open] .openbio-specialist-chevron {
+  transform: rotate(180deg);
+}
+
+.openbio-specialist-card-body {
+  border-top: 1px solid #e2e5e9;
+  background: #ffffff;
+  padding: 10px 12px 12px;
+}
+
+.openbio-specialist-findings {
+  max-height: 360px;
+  overflow-y: auto;
+  color: #33414a;
+  font-family: var(--openbio-sans);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.openbio-specialist-findings-empty {
+  color: #7e8790;
+  font-style: italic;
+}
