@@ -62,7 +62,14 @@ import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
-import { useOpenBioMode } from "@/openbio/pair"
+import { useOpenBioMode, useOpenBioPair } from "@/openbio/pair"
+import {
+  cleanAssistantText,
+  collectAgentSummary,
+  formatAgentReviewPrompt,
+  formatPlanToAgentPrompt,
+  type HandoffLabels,
+} from "@/openbio/handoff"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useSessionArchive } from "@/pages/session/session-archive"
 import { useServerSDK } from "@/context/server-sdk"
@@ -268,6 +275,7 @@ export function MessageTimeline(props: {
   const sessionArchive = useSessionArchive()
   const language = useLanguage()
   const openbio = useOpenBioMode()
+  const openbioPair = useOpenBioPair()
   const { params, sessionKey } = useSessionKey()
   const ownerSessionKey = sessionKey()
   const cached = timelineCache.get(ownerSessionKey)
@@ -350,6 +358,19 @@ export function MessageTimeline(props: {
   const messageRowIndex = projection.messageRowIndex
   const timelineRowByKey = projection.rowByKey
   const timelineRows = projection.rows
+  const assistantLastRowKey = createMemo(() => {
+    const result = new Map<string, string>()
+    for (const row of timelineRows()) {
+      if (row._tag !== "AssistantPart") continue
+      const key = TimelineRow.key(row)
+      if (row.group.type === "part") {
+        result.set(row.group.ref.messageID, key)
+        continue
+      }
+      for (const ref of row.group.refs) result.set(ref.messageID, key)
+    }
+    return result
+  })
 
   let prependAnchor: { key: string; offset: number } | undefined
   let prependAnchorFrame: number | undefined
@@ -975,6 +996,78 @@ export function MessageTimeline(props: {
     }
   }
 
+  const handoffLabels = (): HandoffLabels => ({
+    planToAgentPrefix: language.t("openbio.handoff.planToAgentPrefix"),
+    reviewTitle: language.t("openbio.handoff.agentToPlanTitle"),
+    filesModified: language.t("openbio.handoff.filesModified"),
+    reviewFooter: language.t("openbio.handoff.agentToPlanFooter"),
+    emptySummary: language.t("openbio.handoff.emptySummary"),
+  })
+
+  const runHandoff = async (mode: "agent" | "plan", messageID: string) => {
+    const current = sessionID()
+    if (!current) return
+    if (mode === "agent") {
+      const text = cleanAssistantText(getMsgParts(messageID))
+      if (!text) return
+      await openbioPair.select("agent", formatPlanToAgentPrompt(text, handoffLabels()))
+      return
+    }
+    const summary = await collectAgentSummary({
+      sessionID: current,
+      messageID,
+      messages: () => sync().data.message[current],
+      parts: (id) => sync().data.part[id],
+      diffs: () => sync().data.session_diff[current],
+      syncMessages: () => sync().session.sync(current),
+      fetchDiff: async () => (await sdk().client.session.diff({ sessionID: current })).data ?? [],
+    })
+    await openbioPair.select(
+      "plan",
+      formatAgentReviewPrompt({ summary: summary.summary, files: summary.files, labels: handoffLabels() }),
+    )
+  }
+
+  const renderAssistantHandoff = (row: Accessor<TimelineRowMap["AssistantPart"]>) => {
+    const ids = createMemo(() => {
+      const current = row()
+      const mode = openbio.mode()
+      if (mode !== "plan" && mode !== "agent") return []
+      const group = current.group
+      const messageIDs =
+        group.type === "part"
+          ? [group.ref.messageID]
+          : [...new Set(group.refs.map((ref) => ref.messageID))]
+      const key = `assistant-part:${current.userMessageID}:${group.key}`
+      return messageIDs.filter(
+        (id) => assistantLastRowKey().get(id) === key && messageByID().get(id)?.role === "assistant",
+      )
+    })
+    return (
+      <Show when={ids().length > 0}>
+        <div data-slot="openbio-handoff-actions" class="flex flex-wrap items-center gap-2 pt-1">
+          <For each={ids()}>
+            {(id) => {
+              const current = () => (openbio.mode() === "plan" ? "plan" : "agent")
+              const target = () => (current() === "plan" ? "agent" : "plan")
+              return (
+                <button
+                  type="button"
+                  data-action={current() === "plan" ? "openbio-send-to-agent" : "openbio-review-in-plan"}
+                  data-handoff-message-id={id}
+                  class="openbio-handoff-action"
+                  onClick={() => void runHandoff(target(), id)}
+                >
+                  {language.t(current() === "plan" ? "openbio.handoff.sendToAgent" : "openbio.handoff.reviewInPlan")}
+                </button>
+              )
+            }}
+          </For>
+        </div>
+      </Show>
+    )
+  }
+
   const renderAssistantPartGroup = (row: Accessor<TimelineRowMap["AssistantPart"]>, onSizeChange?: () => void) => {
     if (row().group.type === "context") {
       const parts = createMemo(() => {
@@ -990,15 +1083,18 @@ export function MessageTimeline(props: {
       })
 
       return (
-        <ContextToolGroup
-          parts={parts()}
-          open={open()}
-          onOpenChange={(value) => setToolOpen(contextOpenKey(), value)}
-          busy={
-            workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
-          }
-          onSizeChange={onSizeChange}
-        />
+        <>
+          <ContextToolGroup
+            parts={parts()}
+            open={open()}
+            onOpenChange={(value) => setToolOpen(contextOpenKey(), value)}
+            busy={
+              workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
+            }
+            onSizeChange={onSizeChange}
+          />
+          {renderAssistantHandoff(row)}
+        </>
       )
     }
 
@@ -1019,27 +1115,30 @@ export function MessageTimeline(props: {
     })
 
     return (
-      <Show when={message()}>
-        {(message) => (
-          <Show when={part()}>
-            {(part) => (
-              <MessagePart
-                part={part()}
-                message={message()}
-                showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
-                turnDurationMs={turnDurationMs(row().userMessageID)}
-                useV2Actions={settings.general.newLayoutDesigns()}
-                defaultOpen={defaultOpen()}
-                toolOpen={toolOpen[part().id] ?? defaultOpen()}
-                onToolOpenChange={(open) => setToolOpen(part().id, open)}
-                deferToolContent
-                virtualizeDiff={false}
-                onContentRendered={onSizeChange}
-              />
-            )}
-          </Show>
-        )}
-      </Show>
+      <>
+        <Show when={message()}>
+          {(message) => (
+            <Show when={part()}>
+              {(part) => (
+                <MessagePart
+                  part={part()}
+                  message={message()}
+                  showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
+                  turnDurationMs={turnDurationMs(row().userMessageID)}
+                  useV2Actions={settings.general.newLayoutDesigns()}
+                  defaultOpen={defaultOpen()}
+                  toolOpen={toolOpen[part().id] ?? defaultOpen()}
+                  onToolOpenChange={(open) => setToolOpen(part().id, open)}
+                  deferToolContent
+                  virtualizeDiff={false}
+                  onContentRendered={onSizeChange}
+                />
+              )}
+            </Show>
+          )}
+        </Show>
+        {renderAssistantHandoff(row)}
+      </>
     )
   }
 

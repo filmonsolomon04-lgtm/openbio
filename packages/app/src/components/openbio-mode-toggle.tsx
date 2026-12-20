@@ -1,6 +1,14 @@
-import { For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { useLanguage } from "@/context/language"
+import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
+import {
+  collectAgentSummary,
+  formatAgentReviewPrompt,
+  queuePromptPrefill,
+  type HandoffLabels,
+} from "@/openbio/handoff"
 import type { OpenBioMode, OpenBioPairController } from "@/openbio/pair"
 
 const MODES = [
@@ -11,6 +19,55 @@ const MODES = [
 
 export function OpenBioModeToggle(props: { controller: OpenBioPairController }) {
   const language = useLanguage()
+  const sync = useSync()
+  const sdk = useSDK()
+  const [pulling, setPulling] = createSignal(false)
+  const labels = (): HandoffLabels => ({
+    planToAgentPrefix: language.t("openbio.handoff.planToAgentPrefix"),
+    reviewTitle: language.t("openbio.handoff.agentToPlanTitle"),
+    filesModified: language.t("openbio.handoff.filesModified"),
+    reviewFooter: language.t("openbio.handoff.agentToPlanFooter"),
+    emptySummary: language.t("openbio.handoff.emptySummary"),
+  })
+
+  const agentSessionID = createMemo(() =>
+    props.controller.mode() === "plan" && !props.controller.isDraft() ? props.controller.pair().agent : undefined,
+  )
+  const hasAgentSummary = createMemo(() => {
+    const id = agentSessionID()
+    if (!id) return false
+    return (sync().data.message[id] ?? []).some((message) => message.role === "assistant")
+  })
+
+  createEffect(() => {
+    const id = agentSessionID()
+    if (!id || sync().data.message[id] !== undefined) return
+    void sync().session.sync(id).catch(() => undefined)
+  })
+
+  const pullAgentSummary = async () => {
+    const agentID = props.controller.pair().agent
+    const planID = props.controller.pair().plan
+    if (!agentID || !planID || pulling()) return
+    setPulling(true)
+    try {
+      const summary = await collectAgentSummary({
+        sessionID: agentID,
+        messages: () => sync().data.message[agentID],
+        parts: (messageID) => sync().data.part[messageID],
+        diffs: () => sync().data.session_diff[agentID],
+        syncMessages: () => sync().session.sync(agentID),
+        fetchDiff: async () =>
+          (await sdk().client.session.diff({ sessionID: agentID })).data ?? [],
+      })
+      queuePromptPrefill(
+        planID,
+        formatAgentReviewPrompt({ summary: summary.summary, files: summary.files, labels: labels() }),
+      )
+    } finally {
+      setPulling(false)
+    }
+  }
 
   return (
     <div class="flex min-h-7 items-center justify-between gap-2 px-1" data-component="openbio-mode-toggle">
@@ -40,42 +97,57 @@ export function OpenBioModeToggle(props: { controller: OpenBioPairController }) 
           }}
         </For>
       </div>
-      <Show
-        when={
-          !props.controller.isDraft() &&
-          props.controller.mode() === "plan" &&
-          props.controller.pair().plan
-        }
-      >
-        <ButtonV2
-          data-action="openbio-new-plan"
-          type="button"
-          variant="ghost-muted"
-          size="normal"
-          icon="edit"
-          onClick={() => void props.controller.newPlan()}
+      <div class="inline-flex items-center gap-1">
+        <Show when={agentSessionID() && hasAgentSummary()}>
+          <ButtonV2
+            data-action="openbio-pull-agent-summary"
+            type="button"
+            variant="ghost-muted"
+            size="normal"
+            icon="edit"
+            disabled={pulling()}
+            onClick={() => void pullAgentSummary()}
+          >
+            {language.t("openbio.handoff.pullAgentSummary")}
+          </ButtonV2>
+        </Show>
+        <Show
+          when={
+            !props.controller.isDraft() &&
+            props.controller.mode() === "plan" &&
+            props.controller.pair().plan
+          }
         >
-          {language.t("openbio.mode.newPlan")}
-        </ButtonV2>
-      </Show>
-      <Show
-        when={
-          !props.controller.isDraft() &&
-          props.controller.mode() === "chat" &&
-          props.controller.pair().chat
-        }
-      >
-        <ButtonV2
-          data-action="openbio-new-chat"
-          type="button"
-          variant="ghost-muted"
-          size="normal"
-          icon="edit"
-          onClick={() => void props.controller.newChat()}
+          <ButtonV2
+            data-action="openbio-new-plan"
+            type="button"
+            variant="ghost-muted"
+            size="normal"
+            icon="edit"
+            onClick={() => void props.controller.newPlan()}
+          >
+            {language.t("openbio.mode.newPlan")}
+          </ButtonV2>
+        </Show>
+        <Show
+          when={
+            !props.controller.isDraft() &&
+            props.controller.mode() === "chat" &&
+            props.controller.pair().chat
+          }
         >
-          {language.t("openbio.mode.newChat")}
-        </ButtonV2>
-      </Show>
+          <ButtonV2
+            data-action="openbio-new-chat"
+            type="button"
+            variant="ghost-muted"
+            size="normal"
+            icon="edit"
+            onClick={() => void props.controller.newChat()}
+          >
+            {language.t("openbio.mode.newChat")}
+          </ButtonV2>
+        </Show>
+      </div>
     </div>
   )
 }

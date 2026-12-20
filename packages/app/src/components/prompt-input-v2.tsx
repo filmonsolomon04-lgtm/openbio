@@ -5,7 +5,7 @@ import { Icon } from "@opencode-ai/ui/v2/icon"
 import { KeybindV2 } from "@opencode-ai/ui/v2/keybind-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import type { ReferenceInfo } from "@opencode-ai/sdk/v2/client"
-import { createEffect, createMemo, on, Show } from "solid-js"
+import { createEffect, createMemo, on, Show, untrack } from "solid-js"
 import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { DialogSelectModelUnpaidV2 } from "@/components/dialog-select-model-unpaid-v2"
 import { OpenBioModeToggle } from "@/components/openbio-mode-toggle"
@@ -26,6 +26,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { useOpenBioPair, type OpenBioPairController } from "@/openbio/pair"
+import { applyPromptPrefill, promptPrefillRevision } from "@/openbio/handoff"
 import { showToast } from "@/utils/toast"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@opencode-ai/session-ui/v2/prompt-input"
 import {
@@ -421,6 +422,20 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
   })
   Object.defineProperty(controller, "model", { get: () => props.controls.model })
   Object.defineProperty(controller, "openbio", { get: () => openbio })
+
+  createEffect(() => {
+    promptPrefillRevision()
+    const sessionID = props.controls.session.id
+    const ready = prompt.ready()
+    untrack(() => {
+      applyPromptPrefill({
+        sessionID,
+        ready,
+        set: (value, cursor) => prompt.set(value, cursor),
+        focus: (cursor) => controller.restoreFocus(cursor),
+      })
+    })
+  })
 
   command.register("prompt-input", () => [
     {

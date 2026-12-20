@@ -14,7 +14,7 @@ const newAgentSessionPrefix = "ses_openbio_agent_new"
 const model = { providerID: "mock", modelID: "mock-model" }
 
 type MockMessage = {
-  info: Record<string, unknown> & { id: string; role: "user" }
+  info: Record<string, unknown> & { id: string; role: "user" | "assistant" }
   parts: Array<Record<string, unknown> & { id: string; type: string }>
 }
 
@@ -61,6 +61,73 @@ function userMessage(input: {
         text: input.text,
       },
     ],
+  }
+}
+
+function assistantMessage(input: {
+  id: string
+  parentID: string
+  sessionID: string
+  agent: string
+  text: string
+  created: number
+}): MockMessage {
+  return {
+    info: {
+      id: input.id,
+      sessionID: input.sessionID,
+      parentID: input.parentID,
+      role: "assistant",
+      time: { created: input.created },
+      agent: input.agent,
+      model,
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+    parts: [
+      {
+        id: `prt_${input.id}_reasoning`,
+        sessionID: input.sessionID,
+        messageID: input.id,
+        type: "reasoning",
+        text: "REASONING_SECRET should never be copied into handoffs",
+      },
+      {
+        id: `prt_${input.id}_text`,
+        sessionID: input.sessionID,
+        messageID: input.id,
+        type: "text",
+        text: input.text,
+      },
+      {
+        id: `prt_${input.id}_tool`,
+        sessionID: input.sessionID,
+        messageID: input.id,
+        type: "tool",
+        tool: "bash",
+        callID: `call_${input.id}`,
+        state: {
+          status: "completed",
+          input: { command: "echo TOOL_OUTPUT_SECRET" },
+          title: "bash",
+          output: "TOOL_OUTPUT_SECRET raw stdout",
+          metadata: {},
+          time: { start: input.created, end: input.created + 1 },
+        },
+      },
+    ],
+  }
+}
+
+const handoffAssistantText = (text: string) => {
+  if (text.includes("AGENT_HANDOFF_MARKER")) {
+    return "AGENT_CLEAN_SUMMARY implemented the requested change and updated the test coverage."
+  }
+  if (text.includes("PLAN_HANDOFF_MARKER")) {
+    return "PLAN_CLEAN_STEPS first inspect the workspace, then draft the staged implementation plan."
+  }
+  if (text.includes("CHAT_HANDOFF_MARKER")) {
+    return "CHAT_CLEAN_ONLY this chat reply stays isolated from Agent and Plan."
   }
 }
 
@@ -199,6 +266,29 @@ test.describe("OpenBio agent/chat toggle", () => {
           }
         }
 
+        const diff = path.match(/^\/session\/([^/]+)\/diff$/)
+        if (diff && route.request().method() === "GET") {
+          if (diff[1]!.startsWith(`${newAgentSessionPrefix}_`)) {
+            return json(route, [
+              {
+                file: "src/feature.ts",
+                patch: "diff --git a/src/feature.ts b/src/feature.ts",
+                additions: 12,
+                deletions: 2,
+                status: "modified",
+              },
+              {
+                file: "tests/feature.test.ts",
+                patch: "diff --git a/tests/feature.test.ts b/tests/feature.test.ts",
+                additions: 8,
+                deletions: 0,
+                status: "added",
+              },
+            ])
+          }
+          return json(route, [])
+        }
+
         const prompt = path.match(/^\/session\/([^/]+)\/prompt_async$/)
         if (prompt && route.request().method() === "POST") {
           const sessionID = prompt[1]!
@@ -211,15 +301,30 @@ test.describe("OpenBio agent/chat toggle", () => {
           const text = (body.parts ?? [])
             .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
             .join("\n")
+          const agent = body.agent ?? "build"
+          const created = Date.now()
+          const assistantText = handoffAssistantText(text)
           messages.set(sessionID, [
             ...(messages.get(sessionID) ?? []),
             userMessage({
               id,
               sessionID,
-              agent: body.agent ?? "build",
+              agent,
               text,
-              created: Date.now(),
+              created,
             }),
+            ...(assistantText
+              ? [
+                  assistantMessage({
+                    id: `msg_${++messageCount}`,
+                    parentID: id,
+                    sessionID,
+                    agent,
+                    text: assistantText,
+                    created: created + 1,
+                  }),
+                ]
+              : []),
           ])
           return noContent(route)
         }
@@ -695,6 +800,125 @@ test.describe("OpenBio agent/chat toggle", () => {
         plan: resetPlanSessionID,
         chat: newChatSessionID,
       })
+
+      // WP3: Agent -> Plan review handoff switches tabs and pre-fills without sending.
+      let handoffPromptRequests = 0
+      const countHandoffPromptRequest = (request: import("@playwright/test").Request) => {
+        const url = new URL(request.url())
+        if (request.method() === "POST" && /\/prompt_async$/.test(url.pathname)) handoffPromptRequests++
+      }
+      page.on("request", countHandoffPromptRequest)
+
+      await agent.click()
+      await expect(page).toHaveURL(new RegExp(newAgentSessionID))
+      await expect(tabs).toHaveCount(2)
+      await expect(agent).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByText(/NEW_SESSION_MARKER/)).toBeVisible()
+      await expect(page.locator('[data-action="openbio-send-to-agent"]')).toHaveCount(0)
+      await expect(page.locator('[data-action="openbio-review-in-plan"]')).toHaveCount(0)
+
+      const agentHandoffRequest = await sendPrompt(
+        page,
+        "AGENT_HANDOFF_MARKER prepare a review handoff",
+        newAgentSessionID,
+      )
+      expect(agentHandoffRequest.postDataJSON()).toMatchObject({ agent: "build" })
+      await page.reload()
+      await expectAppVisible(toggle)
+      await expect(page).toHaveURL(new RegExp(newAgentSessionID))
+      await expect(agent).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByText(/AGENT_CLEAN_SUMMARY/)).toBeVisible()
+      const reviewInPlan = page.locator('[data-action="openbio-review-in-plan"]')
+      await expect(reviewInPlan).toBeVisible()
+      const requestsBeforeReview = handoffPromptRequests
+      await reviewInPlan.click()
+      await expect(page).toHaveURL(new RegExp(resetPlanSessionID))
+      await expect(tabs).toHaveCount(2)
+      await expect(plan).toHaveAttribute("aria-pressed", "true")
+      const handoffPlanEditor = composer.locator('[data-component="prompt-input"][contenteditable="true"]')
+      await expect(handoffPlanEditor).toContainText("Review what Agent completed")
+      await expect(handoffPlanEditor).toContainText("Files modified:")
+      await expect(handoffPlanEditor).toContainText("src/feature.ts")
+      await expect(handoffPlanEditor).toContainText("tests/feature.test.ts")
+      await expect(handoffPlanEditor).toContainText("AGENT_CLEAN_SUMMARY")
+      await expect(handoffPlanEditor).toContainText("Please check for gaps, inconsistencies, or next steps:")
+      await expect(handoffPlanEditor).toBeFocused()
+      const reviewText = await handoffPlanEditor.innerText()
+      expect(reviewText).not.toContain("REASONING_SECRET")
+      expect(reviewText).not.toContain("TOOL_OUTPUT_SECRET")
+      expect(handoffPromptRequests).toBe(requestsBeforeReview)
+
+      // Pull Agent summary loads the paired Agent summary after a reload without sending.
+      await page.reload()
+      await expectAppVisible(toggle)
+      await expect(plan).toHaveAttribute("aria-pressed", "true")
+      const pullAgentSummary = composer.locator('[data-action="openbio-pull-agent-summary"]')
+      await expect(pullAgentSummary).toBeVisible()
+      await expect(composer.locator('[data-action="openbio-new-plan"]')).toBeVisible()
+      await handoffPlanEditor.fill("")
+      await expect.poll(async () => (await handoffPlanEditor.innerText()).trim()).toBe("")
+      const requestsBeforePull = handoffPromptRequests
+      await pullAgentSummary.click()
+      await expect(handoffPlanEditor).toContainText("Review what Agent completed")
+      await expect(handoffPlanEditor).toContainText("Files modified:")
+      await expect(handoffPlanEditor).toContainText("src/feature.ts")
+      await expect(handoffPlanEditor).toContainText("AGENT_CLEAN_SUMMARY")
+      await expect(handoffPlanEditor).not.toContainText("REASONING_SECRET")
+      await expect(handoffPlanEditor).not.toContainText("TOOL_OUTPUT_SECRET")
+      expect(handoffPromptRequests).toBe(requestsBeforePull)
+
+      // WP3: Plan -> Agent handoff switches tabs and pre-fills without sending.
+      const planHandoffRequest = await sendPrompt(
+        page,
+        "PLAN_HANDOFF_MARKER draft the next steps",
+        resetPlanSessionID,
+      )
+      expect(planHandoffRequest.postDataJSON()).toMatchObject({ agent: "plan" })
+      await page.reload()
+      await expectAppVisible(toggle)
+      await expect(page).toHaveURL(new RegExp(resetPlanSessionID))
+      await expect(plan).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByText(/PLAN_CLEAN_STEPS/)).toBeVisible()
+      const sendToAgent = page.locator('[data-action="openbio-send-to-agent"]')
+      await expect(sendToAgent).toBeVisible()
+      const requestsBeforeSend = handoffPromptRequests
+      await sendToAgent.click()
+      await expect(page).toHaveURL(new RegExp(newAgentSessionID))
+      await expect(tabs).toHaveCount(2)
+      await expect(agent).toHaveAttribute("aria-pressed", "true")
+      const handoffAgentEditor = composer.locator('[data-component="prompt-input"][contenteditable="true"]')
+      await expect(handoffAgentEditor).toContainText("Execute the following plan from Plan mode:")
+      await expect(handoffAgentEditor).toContainText("PLAN_CLEAN_STEPS")
+      await expect(handoffAgentEditor).toBeFocused()
+      const planHandoffText = await handoffAgentEditor.innerText()
+      expect(planHandoffText).not.toContain("REASONING_SECRET")
+      expect(planHandoffText).not.toContain("TOOL_OUTPUT_SECRET")
+      expect(handoffPromptRequests).toBe(requestsBeforeSend)
+
+      // WP3: Chat shows no handoff actions and never receives Agent or Plan context.
+      await chat.click()
+      await expect(page).toHaveURL(new RegExp(newChatSessionID))
+      await expect(tabs).toHaveCount(2)
+      await expect(chat).toHaveAttribute("aria-pressed", "true")
+      const handoffChatEditor = composer.locator('[data-component="prompt-input"][contenteditable="true"]')
+      await expect.poll(async () => (await handoffChatEditor.innerText()).trim()).toBe("")
+      await expect(page.locator('[data-action="openbio-send-to-agent"]')).toHaveCount(0)
+      await expect(page.locator('[data-action="openbio-review-in-plan"]')).toHaveCount(0)
+      await expect(page.locator('[data-action="openbio-pull-agent-summary"]')).toHaveCount(0)
+
+      const chatHandoffRequest = await sendPrompt(page, "CHAT_HANDOFF_MARKER isolated chat", newChatSessionID)
+      expect(chatHandoffRequest.postDataJSON()).toMatchObject({ agent: "chat" })
+      await page.reload()
+      await expectAppVisible(toggle)
+      await expect(page).toHaveURL(new RegExp(newChatSessionID))
+      await expect(chat).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByText(/CHAT_CLEAN_ONLY/)).toBeVisible()
+      await expect(page.locator('[data-action="openbio-send-to-agent"]')).toHaveCount(0)
+      await expect(page.locator('[data-action="openbio-review-in-plan"]')).toHaveCount(0)
+      await expect(page.locator('[data-action="openbio-pull-agent-summary"]')).toHaveCount(0)
+      await expect(page.getByText(/AGENT_CLEAN_SUMMARY/)).toHaveCount(0)
+      await expect(page.getByText(/PLAN_CLEAN_STEPS/)).toHaveCount(0)
+      page.off("request", countHandoffPromptRequest)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

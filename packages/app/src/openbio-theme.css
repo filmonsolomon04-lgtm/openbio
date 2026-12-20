@@ -425,6 +425,41 @@ html[data-color-scheme="dark"] .home-session-group-header > div {
   color: #1b3440;
 }
 
+[data-component="openbio-mode-toggle"] [data-action="openbio-pull-agent-summary"] {
+  border: 1px solid var(--rule);
+  background-color: var(--surface);
+  color: var(--deep);
+}
+
+[data-component="openbio-mode-toggle"] [data-action="openbio-pull-agent-summary"]:hover {
+  background-color: var(--brass-tint);
+  color: var(--deep);
+}
+
+.openbio-handoff-action {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--rule);
+  border-radius: 9999px;
+  background-color: var(--surface);
+  color: var(--deep);
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.openbio-handoff-action:hover,
+.openbio-handoff-action:focus-visible {
+  background-color: var(--brass-tint);
+  border-color: color-mix(in srgb, var(--brass) 42%, var(--rule));
+  outline: none;
+}
+
 /* Plan mode keeps a distinct slate-teal border for read-only work. */
 [data-component="openbio-composer"][data-openbio-mode="plan"] [data-component="prompt-input-v2"] {
   border: 1px solid #1b3440;

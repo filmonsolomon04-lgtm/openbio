@@ -1,0 +1,3 @@
+1. Pediatric doses scale by body weight (mg/kg), yielding small absolute amounts — at 100 mg/mL the administered volume stays small, so infants and young children can swallow it easily via dropper or oral syringe.
+2. The concentration keeps typical required volumes in an easily measured range, reducing administration error compared to dilute formulations that demand larger, harder-to-measure volumes.
+3. It matches established concentrated-drop pediatric products (e.g., paracetamol oral drops at 100 mg/mL), aligning with marketed-product norms and caregiver familiarity.
