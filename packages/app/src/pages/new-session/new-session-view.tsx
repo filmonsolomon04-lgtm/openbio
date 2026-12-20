@@ -98,8 +98,13 @@ function OpenBioProjectHeader(props: { directory: string }) {
   const sync = useSync()
   const name = createMemo(() => {
     const project = sync().project
-    if (project) return displayName(project)
-    return props.directory.split(/[\\/]/).filter(Boolean).at(-1) ?? "OpenBio"
+    const projectName = project?.name?.trim()
+    if (projectName) return projectName
+    const directoryName = props.directory.split(/[\\/]/).filter(Boolean).at(-1)
+    if (directoryName) return directoryName
+    const fallback = project ? displayName(project) : ""
+    if (fallback && fallback !== "/") return fallback
+    return "OpenBio"
   })
   const initial = createMemo(() => name().trim().charAt(0).toUpperCase() || "O")
   return (

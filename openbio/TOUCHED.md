@@ -1,6 +1,6 @@
 # OpenBio touched files
 
-## Upstream files modified (84)
+## Upstream files modified (85)
 
 | File | Why |
 | --- | --- |
@@ -24,6 +24,7 @@
 | `packages/app/src/pages/layout.tsx` | Adds the two-tone OpenBio wordmark to the top of the expanded left sidebar panel. |
 | `packages/app/src/pages/layout/sidebar-items.tsx` | Sidebar project avatars receive the project seed for vivid fallback colors. |
 | `packages/app/src/pages/new-session/new-session-view.tsx` | Full-bleed program header band with a tonal project monogram and serif title, whisper-border prompt card, left-aligned 6-function workflow hub that pre-fills the prompt, and a proportional `tabular-nums` Recent Sessions activity panel; removes the watermark, raw filesystem path, and git footer. |
+| `packages/app/src/pages/new-session/new-session-workspace-controller.ts` | Keeps the landing program header rendering for non-git workspaces, so folders without a repository still show the header title and workflow band. |
 | `packages/app/src/pages/session/timeline/message-timeline.tsx` | Shows the small brass `chat` tag on messages in the Chat session. |
 | `packages/app/src/utils/server-compat.ts` | The v1 `api.session.create` path forwards the requested agent, so a new chat session is created for the `chat` agent instead of an agentless session. |
 | `packages/ui/src/v2/components/project-avatar-v2.tsx` | Derives a vivid deterministic avatar variant from the project fallback name when no icon color is set. |
@@ -37,7 +38,8 @@
 | `packages/app/src/components/openbio-project-picker.tsx` | Desktop-style two-pane project browser: Places sidebar, Recent/Projects/Home/Desktop/Documents/Downloads, breadcrumbs, Up, search, hidden-folder toggle, single-click selection, double-click navigation, keyboard handling, and Select. |
 | `packages/app/src/components/openbio-rail.tsx` | Full-height dark-gradient left rail: Sun & Mountain brand mark with the two-tone wordmark, collapse control, `+ New session`, `Open project` (two-pane picker), active-project Recents with tabular timestamps, vivid project badges, and Settings pinned at the bottom. |
 | `packages/app/src/components/openbio-project-picker.css` | Layout and interaction styling for the two-pane project browser. |
-| `packages/app/e2e/openbio/project-picker.spec.ts` | Playwright coverage for the Places sidebar, hidden dot-folders, search, double-click navigation, Up, Select/open, vivid avatar variants, the full-height rail, the project landing header, and proportional `tabular-nums` recent-session rows. |
+| `packages/app/e2e/openbio/project-picker.spec.ts` | Playwright coverage for the Places sidebar, hidden dot-folders, search, double-click navigation, Up, Select/open, vivid avatar variants, the full-height rail, the project landing header, proportional `tabular-nums` recent-session rows, and location-aware project metadata for the opened folder so the rail row is deterministic. |
+| `packages/app/e2e/openbio/non-git-header.spec.ts` | Playwright coverage that a non-git workspace still renders the landing header title and workflow band. |
 | `packages/app/public/assets/source-serif-4-400.ttf` | Locally bundled Source Serif 4 regular weight; avoids external font requests in the isolated build. |
 | `packages/app/public/assets/source-serif-4-600.ttf` | Locally bundled Source Serif 4 semibold weight. |
 | `packages/app/src/openbio/pair.ts` | Per-project agent/chat session pair persisted at `openbio.pair.<projectID>`, per-session pair links at `openbio.pairlinks.<projectID>`, stale-session verification, session creation, reuse, New chat behavior, and draft-local mode so `/new-session` stays a fresh empty conversation. A new session starts its own pair and never inherits another session's partner. |
@@ -59,8 +61,9 @@
 | `openbio/checks/check_m4_defects.sh` | Proves new sessions start with an isolated (0 prior messages) API message list and that Playwright resolves its browser cache under an isolated `XDG_CACHE_HOME`. |
 | `openbio/checks/check_m4_polish.sh` | Runs typecheck plus the new project-picker/avatar/contrast Playwright coverage. |
 | `openbio/checks/check_m5_part_a.sh` | M5 Part A rows: the `opendossier` MCP entry exists and is disabled, chat cannot see or call `opendossier_compile` while build can, Defect 1 runs end to end through the real UI, and Defect 2 runs under the server's isolated cache. |
-| `openbio/checks/check_all.sh` | Runs the M2, M3, M4 defect, M4 polish, and M5 Part A checks and prints the overall PASS/FAIL. |
-| `openbio/opencode.jsonc` | Adds a disabled local `opendossier` MCP entry and denies `opendossier_*` (plus all tools) to the `chat` agent for M5 Part A. |
+| `openbio/checks/check_all.sh` | Runs the M2, M3, M4 defect, M4 polish, M5 Part A, and WP1 plan agent checks and prints the overall PASS/FAIL. |
+| `openbio/checks/check_wp1_plan_agent.sh` | Runs an isolated pinned v1.19.6 server with `OPENCODE_CONFIG=openbio/opencode.jsonc` and proves the `plan` agent is primary, allowed `read`/`glob`/`grep`/`list`, denied `edit`/`write`/`bash`/`opendossier_compile`, and `chat` still denies everything. |
+| `openbio/opencode.jsonc` | Adds a disabled local `opendossier` MCP entry, denies `opendossier_*` (plus all tools) to the `chat` agent for M5 Part A, and adds the read-only `plan` primary agent with allow rules for `read`/`glob`/`grep`/`list` after the deny rules so the pinned V1 evaluator keeps read-only tools visible. |
 
 ## Hidden or removed developer noise
 

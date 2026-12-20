@@ -43,6 +43,20 @@ test.describe("OpenBio project picker and home contrast", () => {
     // directory query so the test can model a real two-pane desktop browser.
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url())
+      if (url.pathname === "/project/current") {
+        const directory = (url.searchParams.get("directory") ?? "").replace(/\/+$/, "")
+        if (directory === alpha) {
+          return json(route, {
+            id: "proj_openbio_alpha",
+            name: "alpha",
+            worktree: alpha,
+            vcs: "git",
+            sandboxes: [],
+            time: { created: 1_700_000_000_000, updated: 1_700_000_100_000 },
+          })
+        }
+        return route.fallback()
+      }
       if (url.pathname !== "/file" || route.request().method() !== "GET") return route.fallback()
       if (url.searchParams.get("path")) return route.fallback()
       const directory = (url.searchParams.get("directory") ?? "").replace(/\/+$/, "")

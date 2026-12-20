@@ -45,7 +45,11 @@ export function createNewSessionWorkspaceController() {
       projectWorktree: sync().project?.worktree,
     }),
   )
-  const projectRoot = createMemo(() => sync().project?.worktree ?? sdk().directory)
+  const projectRoot = createMemo(() => {
+    const worktree = sync().project?.worktree
+    if (!worktree || worktree === "/") return sdk().directory
+    return worktree
+  })
   const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
   const branch = createMemo(() =>
     resolveNewSessionBranch({

@@ -923,7 +923,9 @@ html[data-color-scheme] [data-slot="titlebar-v2"] {
   font-optical-sizing: auto;
   font-weight: 400;
   font-size: 32px;
+  line-height: 1.28;
   letter-spacing: -0.018em;
+  padding-bottom: 2px;
   color: var(--ink);
 }
 

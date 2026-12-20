@@ -2,6 +2,27 @@
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "build",
   "agent": {
+    "plan": {
+      "description": "Read-only strategy, planning, and draft review (reads workspace files, never edits or runs commands)",
+      "mode": "primary",
+      "model": "opencode-go/glm-5.3",
+      "prompt": "You are a read-only planning and review partner. Read project files to understand the codebase, plan work, and review Agent outputs. Never attempt to modify files or run commands. Produce clear, structured plans ready to hand off to the execution agent.",
+      "permission": {
+        "*": "deny",
+        "opendossier_*": "deny",
+        "edit": "deny",
+        "write": "deny",
+        "patch": "deny",
+        "bash": "deny",
+        "todowrite": "deny",
+        "webfetch": "deny",
+        "task": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow"
+      }
+    },
     "chat": {
       "description": "Plain AI chat, no tools",
       "mode": "primary",
