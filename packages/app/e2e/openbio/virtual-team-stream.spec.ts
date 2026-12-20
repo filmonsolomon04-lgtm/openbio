@@ -299,7 +299,7 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       await expect(assistantHeader).toBeVisible()
       await expect(assistantHeader).toContainText("Elena")
       await expect(assistantHeader).toContainText("Project Director")
-      await expect(assistantHeader).toContainText("AI Specialist · read-only")
+      await expect(assistantHeader).toContainText("AI Agent · read-only")
       await expect(assistantHeader.locator("[data-openbio-avatar='director'] svg")).toBeVisible()
       await expect(assistantHeader).toHaveCSS("border-inline-start-color", "rgb(201, 167, 90)")
 
@@ -307,7 +307,7 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       await expect(specialistCard).toBeVisible()
       await expect(specialistCard).toContainText("Bob")
       await expect(specialistCard).toContainText("Biostatistician")
-      await expect(specialistCard).toContainText("AI Specialist · read-only")
+      await expect(specialistCard).toContainText("AI Agent · read-only")
       await expect(specialistCard).toContainText("Review complete")
       await expect(specialistCard).toContainText("primary endpoint and estimand")
       await expect(specialistCard.locator("[data-openbio-avatar='bob-biostats'] svg")).toBeVisible()

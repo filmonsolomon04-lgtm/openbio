@@ -69,7 +69,7 @@ export function VirtualTeamAssistantHeader(props: { member: VirtualTeamMember })
         <span class="openbio-assistant-name">{props.member.name}</span>
         <span class="openbio-assistant-role">{props.member.title}</span>
       </div>
-      <span class="openbio-specialist-pill">AI Specialist · read-only</span>
+      <span class="openbio-specialist-pill">AI Agent · read-only</span>
     </div>
   )
 }
@@ -91,7 +91,7 @@ export function VirtualTeamTaskCard(props: { part: ToolPart; member: VirtualTeam
           <span class="openbio-specialist-card-name">{props.member.name}</span>
           <span class="openbio-specialist-card-role">{props.member.title}</span>
         </div>
-        <span class="openbio-specialist-pill">AI Specialist · read-only</span>
+        <span class="openbio-specialist-pill">AI Agent · read-only</span>
         <span
           data-openbio-specialist-status={status().key}
           class="openbio-specialist-status"

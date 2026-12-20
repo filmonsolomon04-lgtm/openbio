@@ -106,9 +106,9 @@ const isAllowed = (tool, rule) =>
   evaluate(tool, "*", rule).action === "allow" && tool in visibleTools({ [tool]: true }, rule)
 const isDenied = (tool, rule) =>
   evaluate(tool, "*", rule).action === "deny" && !(tool in visibleTools({ [tool]: true }, rule))
-const planReadTools = ["read", "glob", "grep", "list"]
-const planDeniedTools = ["edit", "write", "bash", "opendossier_compile"]
-const chatDeniedTools = ["read", "edit", "bash", "opendossier_compile"]
+const planReadTools = ["read", "glob", "grep", "list", "webfetch", "websearch"]
+const planDeniedTools = ["edit", "write", "patch", "bash", "todowrite", "opendossier_compile"]
+const chatDeniedTools = ["webfetch", "websearch", "read", "edit", "bash", "opendossier_compile"]
 console.log(JSON.stringify({
   planAllowed: Object.fromEntries(planReadTools.map((tool) => [tool, isAllowed(tool, plan)])),
   planDenied: Object.fromEntries(planDeniedTools.map((tool) => [tool, isDenied(tool, plan)])),
@@ -121,45 +121,45 @@ row2=$(printf '%s' "$permission_row" | python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
-    tools = ["read", "glob", "grep", "list"]
+    tools = ["read", "glob", "grep", "list", "webfetch", "websearch"]
     print("PASS" if all(data.get("planAllowed", {}).get(t) is True for t in tools) else "FAIL")
 except Exception:
     print("FAIL")
 ')
 if [ "$row2" = "PASS" ]; then
-  pass "plan agent is allowed read, glob, grep, and list"
+  pass "plan agent is allowed read, glob, grep, list, webfetch, and websearch"
 else
-  fail "plan agent is allowed read, glob, grep, and list (${permission_row:-no result})"
+  fail "plan agent is allowed read, glob, grep, list, webfetch, and websearch (${permission_row:-no result})"
 fi
 
 row3=$(printf '%s' "$permission_row" | python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
-    tools = ["edit", "write", "bash", "opendossier_compile"]
+    tools = ["edit", "write", "patch", "bash", "todowrite", "opendossier_compile"]
     print("PASS" if all(data.get("planDenied", {}).get(t) is True for t in tools) else "FAIL")
 except Exception:
     print("FAIL")
 ')
 if [ "$row3" = "PASS" ]; then
-  pass "plan agent is denied edit, write, bash, and opendossier_compile (hidden and denied)"
+  pass "plan agent is denied edit, write, patch, bash, todowrite, and opendossier_compile (hidden and denied)"
 else
-  fail "plan agent is denied edit, write, bash, and opendossier_compile (${permission_row:-no result})"
+  fail "plan agent is denied edit, write, patch, bash, todowrite, and opendossier_compile (${permission_row:-no result})"
 fi
 
 row4=$(printf '%s' "$permission_row" | python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
-    tools = ["read", "edit", "bash", "opendossier_compile"]
+    tools = ["webfetch", "websearch", "read", "edit", "bash", "opendossier_compile"]
     print("PASS" if all(data.get("chatDenied", {}).get(t) is True for t in tools) else "FAIL")
 except Exception:
     print("FAIL")
 ')
 if [ "$row4" = "PASS" ]; then
-  pass "chat agent is still denied read, edit, bash, and opendossier_compile"
+  pass "chat agent is still denied webfetch, websearch, read, edit, bash, and opendossier_compile"
 else
-  fail "chat agent is still denied read, edit, bash, and opendossier_compile (${permission_row:-no result})"
+  fail "chat agent is still denied webfetch, websearch, read, edit, bash, and opendossier_compile (${permission_row:-no result})"
 fi
 
 exit "$FAIL"

@@ -31,6 +31,8 @@ export type VirtualTeamMember = {
   photoSrc?: string
 }
 
+export const VIRTUAL_TEAM_DISCLAIMER = "AI Agent · Draft for Human Review"
+
 export const VIRTUAL_TEAM_GROUPS = [
   { id: "director", label: "Project Lead", count: 1 },
   { id: "core", label: "Core Team", count: 7 },

@@ -3,7 +3,9 @@ import { createSignal } from "solid-js"
 import type { Prompt } from "@/context/prompt-state"
 import { isPlanFamilyAgent } from "./virtual-team"
 
-export const HANDOFF_TEXT_LIMIT = 1200
+export const HANDOFF_TEXT_LIMIT = 24000
+export const AGENT_REVIEW_TEXT_LIMIT = 1200
+export const HANDOFF_TRUNCATION_NOTE = "\n\n[Truncated due to length limit]"
 
 export function resolveHandoffMode(input: {
   agent?: string
@@ -35,7 +37,15 @@ export type AgentSummary = {
 function clip(text: string, limit = HANDOFF_TEXT_LIMIT) {
   const value = text.trim()
   if (value.length <= limit) return value
-  return `${value.slice(0, Math.max(0, limit - 1)).trimEnd()}…`
+  const budget = Math.max(0, limit - HANDOFF_TRUNCATION_NOTE.length)
+  const slice = value.slice(0, budget)
+  const paragraph = slice.lastIndexOf("\n\n")
+  const line = slice.lastIndexOf("\n")
+  const boundary = Math.max(paragraph, line)
+  if (boundary > 0) return `${slice.slice(0, boundary).trimEnd()}${HANDOFF_TRUNCATION_NOTE}`
+  const space = slice.lastIndexOf(" ")
+  const cut = space > 0 ? slice.slice(0, space) : slice
+  return `${cut.trimEnd()}${HANDOFF_TRUNCATION_NOTE}`
 }
 
 export function cleanAssistantText(parts: readonly Part[] | undefined, limit = HANDOFF_TEXT_LIMIT) {
@@ -72,7 +82,7 @@ export function formatAgentReviewPrompt(input: {
   if (files.length > 0) {
     sections.push([input.labels.filesModified, ...files.map((file) => `- ${file}`)].join("\n"))
   }
-  sections.push(clip(input.summary) || input.labels.emptySummary)
+  sections.push(clip(input.summary, AGENT_REVIEW_TEXT_LIMIT) || input.labels.emptySummary)
   sections.push(input.labels.reviewFooter)
   return sections.join("\n\n")
 }
@@ -107,7 +117,7 @@ export async function collectAgentSummary(input: {
 
   return {
     messageID: message?.id,
-    summary: message ? cleanAssistantText(input.parts(message.id) ?? []) : "",
+    summary: message ? cleanAssistantText(input.parts(message.id) ?? [], AGENT_REVIEW_TEXT_LIMIT) : "",
     files: modifiedFiles(diffs),
   }
 }

@@ -196,8 +196,8 @@ import { evaluate, visibleTools } from "./src/permission/index.ts"
 const agents = JSON.parse(readFileSync(process.env.OPENBIO_AGENT_FILE ?? "", "utf8"))
 const vt = ["director", "sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc", "hannah-clinpharm", "anders-nonclinical", "claire-writer", "nadia-qa", "victor-redteam", "ectd-publisher"]
 const specialists = vt.slice(1)
-const readTools = ["read", "glob", "grep", "list"]
-const deniedTools = ["edit", "write", "patch", "bash", "todowrite", "webfetch", "opendossier_compile"]
+const readTools = ["read", "glob", "grep", "list", "webfetch", "websearch"]
+const deniedTools = ["edit", "write", "patch", "bash", "todowrite", "opendossier_compile"]
 const rules = (name) => {
   const item = agents.find((entry) => entry?.name === name)
   return Array.isArray(item?.permission) ? item.permission : []
@@ -246,12 +246,12 @@ else:
 PY
   )
   if [ "$row3" = "ok" ]; then
-    pass "all 11 Virtual Team agents are read-only and director can delegate only to the 10 specialist IDs"
+    pass "all 11 Virtual Team agents are read-only with web lookup and director can delegate only to the 10 specialist IDs"
   else
-    fail "all 11 Virtual Team agents are read-only and director can delegate only to the 10 specialist IDs (${row3:-no result})"
+    fail "all 11 Virtual Team agents are read-only with web lookup and director can delegate only to the 10 specialist IDs (${row3:-no result})"
   fi
 else
-  fail "all 11 Virtual Team agents are read-only and director can delegate only to the 10 specialist IDs ($(tail -n 3 "$TMP/permissions.err" 2>/dev/null | tr '\n' ' '))"
+  fail "all 11 Virtual Team agents are read-only with web lookup and director can delegate only to the 10 specialist IDs ($(tail -n 3 "$TMP/permissions.err" 2>/dev/null | tr '\n' ' '))"
 fi
 
 # Row 4: isolation preserved for chat and disabled opendossier MCP.
@@ -294,7 +294,7 @@ const denied = (tool) =>
   evaluate(tool, "*", rule).action === "deny" && !(tool in visibleTools({ [tool]: true }, rule))
 const failures = []
 if (evaluate("*", "*", rule).action !== "deny") failures.push("expected deny *")
-for (const tool of ["opendossier_compile", "read", "edit", "bash"]) {
+for (const tool of ["opendossier_compile", "read", "edit", "bash", "webfetch", "websearch"]) {
   if (!denied(tool)) failures.push("expected deny " + tool)
 }
 console.log(JSON.stringify({ ok: failures.length === 0, failures }))
@@ -315,12 +315,12 @@ print("ok" if data.get("ok") is True else "; ".join(str(item) for item in (data.
 PY
   )
   if [ "$mcp_row" = "ok:local:disabled" ] && [ "$chat_row" = "ok" ]; then
-    pass "isolation preserved: chat denies * and opendossier_compile; mcp.opendossier.enabled is false"
+    pass "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is false"
   else
-    fail "isolation preserved: chat denies * and opendossier_compile; mcp.opendossier.enabled is false (mcp=${mcp_row:-no result}, chat=${chat_row:-no result})"
+    fail "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is false (mcp=${mcp_row:-no result}, chat=${chat_row:-no result})"
   fi
 else
-  fail "isolation preserved: chat denies * and opendossier_compile; mcp.opendossier.enabled is false (chat evaluator failed)"
+  fail "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is false (chat evaluator failed)"
 fi
 
 # Row 5: live behavioral read-only test and temporary session cleanup.

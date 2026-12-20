@@ -228,7 +228,7 @@ test.describe("OpenBio Virtual Team drawer and consult routing", () => {
       await expect(drawer).toBeVisible()
       await expect(teamToggle).toHaveAttribute("aria-expanded", "true")
       await expect(drawer.getByRole("heading", { name: "Virtual Team" })).toBeVisible()
-      await expect(drawer.getByText("AI Specialists · Read-only advisory · Drafts for human review")).toBeVisible()
+      await expect(drawer.getByText("AI Agents · Read-only advisory · Drafts for human review")).toBeVisible()
       await expect(drawer.locator("[data-section]")).toHaveCount(4)
       await expect(drawer.locator("[data-section='director'] [data-openbio-team-card]")).toHaveCount(1)
       await expect(drawer.locator("[data-section='core'] [data-openbio-team-card]")).toHaveCount(7)

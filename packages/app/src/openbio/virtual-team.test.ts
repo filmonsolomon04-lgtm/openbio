@@ -13,6 +13,7 @@ import {
   isVirtualTeamAgent,
   normalizeConsult,
   parseVirtualTeamConsultMessage,
+  VIRTUAL_TEAM_DISCLAIMER,
   VIRTUAL_TEAM_MEMBERS,
   type VirtualTeamId,
 } from "./virtual-team"
@@ -211,6 +212,7 @@ describe("virtual team registry", () => {
   })
 
   test("uses local or inline portraits only", () => {
+    expect(VIRTUAL_TEAM_DISCLAIMER).toBe("AI Agent · Draft for Human Review")
     for (const member of VIRTUAL_TEAM_MEMBERS) {
       if (!member.photoSrc) continue
       expect(member.photoSrc).toMatch(/^(\/|\.\/|\.\.\/|data:image\/|blob:)/)

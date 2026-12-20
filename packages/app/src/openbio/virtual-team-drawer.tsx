@@ -115,7 +115,7 @@ export function OpenBioTeamDrawer() {
           <header class="openbio-team-drawer-header">
             <div class="min-w-0">
               <h2>Virtual Team</h2>
-              <p>AI Specialists · Read-only advisory · Drafts for human review</p>
+              <p>AI Agents · Read-only advisory · Drafts for human review</p>
             </div>
             <button
               type="button"
