@@ -859,6 +859,8 @@ markers = {
     "Approve & Send to Agent": False,
     "Mock FDA Pre-IND Rehearsal": False,
     "Hands-Free Call": False,
+    "data-avatar-mode": False,
+    "data-portrait-mode": False,
 }
 avatar_tokens = ("gravatar", "dicebear", "ui-avatars", "pravatar", "robohash", "cloudinary", "imgur")
 url_re = re.compile(r"https?://[^\s\"'<>`)]+")
@@ -866,6 +868,11 @@ img_external = re.compile(r"<img[^>]+src=[\"']https?://", re.I)
 bad = []
 voice_bad = []
 checked = 0
+portrait_files = []
+for root, _, files in os.walk(dist):
+    for name in files:
+        if name.endswith(".webp"):
+            portrait_files.append(os.path.join(root, name))
 for root, _, files in os.walk(dist):
     for name in files:
         if not name.endswith((".js", ".html", ".css", ".mjs")):
@@ -893,12 +900,15 @@ for root, _, files in os.walk(dist):
 missing = [name for name, found in markers.items() if not found]
 if missing:
     print("fail|rebuilt dist is missing Stage 4 markers: " + ", ".join(sorted(missing)))
+elif len(portrait_files) < 10:
+    print(f"fail|expected 10 bundled local .webp portraits in dist, found {len(portrait_files)}")
 elif bad:
     print("fail|external avatar/image URLs in dist: " + "; ".join(bad[:3]))
 elif voice_bad:
     print("fail|external URLs near voice/Huddle code: " + "; ".join(voice_bad[:3]))
 else:
-    print(f"ok|{checked} dist assets scanned; all Stage 4 markers present; 0 external avatar/CDN/voice/Huddle URLs")
+    total_kb = sum(os.path.getsize(path) for path in portrait_files) / 1024
+    print(f"ok|{checked} dist assets scanned; {len(portrait_files)} bundled local .webp portraits ({total_kb:.1f} KB); all Stage 4 markers present; 0 external avatar/CDN/voice/Huddle URLs")
 PY
 )
 

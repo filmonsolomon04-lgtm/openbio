@@ -1,3 +1,5 @@
+import { VIRTUAL_TEAM_PORTRAITS } from "./virtual-team-portraits"
+
 export type VirtualTeamGroup = "director" | "core" | "review" | "utility"
 
 export type VirtualTeamId =
@@ -53,6 +55,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     description: "Daily front door · coordinates specialists & action plans",
     accent: "#1b3440",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["director" as const],
   },
   {
     id: "sophie-reg",
@@ -63,6 +66,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "FDA/EMA pathways, 505(b)(2), briefing books",
     accent: "#8a6a1f",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["sophie-reg" as const],
   },
   {
     id: "jenny-md",
@@ -73,6 +77,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "Clinical strategy, safety, protocol, benefit-risk",
     accent: "#376f78",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["jenny-md" as const],
   },
   {
     id: "bob-biostats",
@@ -83,6 +88,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "Study design, endpoints, SAP, RWE, BIMO",
     accent: "#3f607f",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["bob-biostats" as const],
   },
   {
     id: "marcus-cmc",
@@ -93,6 +99,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "Module 3 quality, formulation, stability, OPQ",
     accent: "#6d5b82",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["marcus-cmc" as const],
   },
   {
     id: "hannah-clinpharm",
@@ -103,6 +110,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "PK/PD, exposure-response, dosing, OCP",
     accent: "#9a5e63",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["hannah-clinpharm" as const],
   },
   {
     id: "anders-nonclinical",
@@ -113,6 +121,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "Toxicology, bridging, Module 4",
     accent: "#5d7d62",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["anders-nonclinical" as const],
   },
   {
     id: "claire-writer",
@@ -123,6 +132,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "Scientific narrative, clarity, cross-section flow",
     accent: "#8a6d4f",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["claire-writer" as const],
   },
   {
     id: "nadia-qa",
@@ -133,6 +143,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "Numbers, citations, tables, consistency audit",
     accent: "#5b6f82",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["nadia-qa" as const],
   },
   {
     id: "victor-redteam",
@@ -143,6 +154,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "Adversarial stress-test & agency Q&A challenge",
     accent: "#855556",
     kind: "human",
+    photoSrc: VIRTUAL_TEAM_PORTRAITS["victor-redteam" as const],
   },
   {
     id: "ectd-publisher",
@@ -153,6 +165,7 @@ export const VIRTUAL_TEAM_MEMBERS: readonly VirtualTeamMember[] = [
     focus: "eCTD granularity, formatting, submission layout",
     accent: "#1b3440",
     kind: "utility",
+    photoSrc: undefined,
   },
 ] satisfies readonly VirtualTeamMember[]
 

@@ -362,10 +362,10 @@ test.describe("OpenBio Stage 2 upload meeting recording workflow", () => {
       await expect(sophieItem).toContainText("Sophie")
       await expect(sophieItem).toContainText("Regulatory Affairs")
       await expect(sophieItem).toContainText("High")
-      await expect(sophieItem.locator('[data-openbio-avatar="sophie-reg"] svg')).toBeVisible()
+      await expect(sophieItem.locator('[data-openbio-avatar="sophie-reg"][data-avatar-mode="photo"] img')).toBeVisible()
       await expect(bobItem).toContainText("Bob")
       await expect(bobItem).toContainText("Biostatistician")
-      await expect(bobItem.locator('[data-openbio-avatar="bob-biostats"] svg')).toBeVisible()
+      await expect(bobItem.locator('[data-openbio-avatar="bob-biostats"][data-avatar-mode="photo"] img')).toBeVisible()
 
       await actionItems.locator('[data-testid="openbio-action-brief-btn"][data-agent-id="sophie-reg"]').click()
       await expect(planMode).toHaveAttribute("aria-pressed", "true")

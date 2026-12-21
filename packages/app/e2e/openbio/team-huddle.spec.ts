@@ -198,6 +198,39 @@ test.describe("OpenBio Stage 4 Team Meeting CRO-call flywheel", () => {
       await expect(elenaTile).toBeVisible()
       await expect(elenaTile).toHaveAttribute("data-chair", "true")
       await expect(elenaTile).toContainText("Meeting Chair")
+
+      // Photo-mode tiles: local portraits loaded, 0 cartoon face overlays, prominent read-only badge.
+      const tilePortraitState = await tiles.evaluateAll((items) =>
+        items.map((tile) => {
+          const img = tile.querySelector("[data-openbio-avatar] img") as HTMLImageElement | null
+          return {
+            agentId: tile.getAttribute("data-agent-id"),
+            portraitMode: tile.getAttribute("data-portrait-mode"),
+            avatarMode: tile.querySelector("[data-openbio-avatar]")?.getAttribute("data-avatar-mode"),
+            overlays: tile.querySelectorAll(".openbio-huddle-face-overlay").length,
+            badge: tile.querySelector(".openbio-huddle-readonly")?.textContent ?? "",
+            src: img?.getAttribute("src") ?? "",
+          }
+        }),
+      )
+      expect(tilePortraitState).toHaveLength(5)
+      for (const tile of tilePortraitState) {
+        expect(tile.portraitMode).toBe("photo")
+        expect(tile.avatarMode).toBe("photo")
+        expect(tile.overlays).toBe(0)
+        expect(tile.badge).toBe("AI Agent · read-only")
+        expect(tile.src).not.toMatch(/^https?:/i)
+      }
+      await expect
+        .poll(async () =>
+          tiles.evaluateAll((items) =>
+            items.every((tile) => {
+              const img = tile.querySelector("[data-openbio-avatar] img") as HTMLImageElement | null
+              return Boolean(img && img.complete && img.naturalWidth > 0)
+            }),
+          ),
+        )
+        .toBe(true)
       const gridColumns = await huddleView
         .locator(".openbio-huddle-grid")
         .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length)
@@ -215,6 +248,14 @@ test.describe("OpenBio Stage 4 Team Meeting CRO-call flywheel", () => {
       const caption = huddleView.locator('[data-testid="openbio-huddle-caption"]')
       await expect(caption).toBeVisible()
       await expect(elenaTile).toHaveAttribute("data-speaking", "true", { timeout: 20_000 })
+      await expect(elenaTile.locator(".openbio-huddle-speaking-ring")).toBeVisible()
+      await expect(elenaTile.locator('[data-testid="openbio-huddle-eq"]')).toBeVisible()
+      const eqBarCount = await elenaTile.locator(".openbio-huddle-eq-bar").count()
+      expect(eqBarCount).toBeGreaterThanOrEqual(5)
+      expect(eqBarCount).toBeLessThanOrEqual(7)
+      expect(await elenaTile.evaluate((tile) => tile.getAttribute("style") ?? "")).toContain(
+        "--openbio-huddle-level",
+      )
       await expect.poll(() => harness.speakRequests[0]?.agentId).toBe("director")
       await expect(caption).toContainText("Hi, thanks so much for setting up this call")
       await expect(caption).toContainText("We're looking forward to hearing a brief overview")
@@ -247,6 +288,8 @@ test.describe("OpenBio Stage 4 Team Meeting CRO-call flywheel", () => {
       await huddleView.locator('[data-testid="openbio-huddle-send-btn"]').click()
       const sophieTile = huddleView.locator('[data-testid="openbio-huddle-tile"][data-agent-id="sophie-reg"]')
       await expect(sophieTile).toHaveAttribute("data-speaking", "true", { timeout: 30_000 })
+      await expect(sophieTile.locator(".openbio-huddle-speaking-ring")).toBeVisible()
+      await expect(sophieTile.locator('[data-testid="openbio-huddle-eq"]')).toBeVisible()
       await expect(caption).toContainText("Have you had any earlier FDA interaction on this asset")
       const facts = huddleView.locator('[data-testid="openbio-huddle-facts"]')
       await expect(facts).toContainText("Asset is PEG IGF-1 for DMD")

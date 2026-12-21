@@ -294,14 +294,14 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       await expect(recipientBadge).toBeVisible()
       await expect(recipientBadge).toContainText("To Bob · Biostatistician")
       await expect(recipientBadge).not.toContainText("via Elena")
-      await expect(recipientBadge.locator("[data-openbio-avatar='bob-biostats'] svg")).toBeVisible()
+      await expect(recipientBadge.locator("[data-openbio-avatar='bob-biostats'][data-avatar-mode='photo'] img")).toBeVisible()
 
       // Elena's assistant message has an attributed editorial header and Send to Agent handoff.
       await expect(assistantHeader).toBeVisible()
       await expect(assistantHeader).toContainText("Elena")
       await expect(assistantHeader).toContainText("Project Director")
       await expect(assistantHeader).toContainText("AI Agent · read-only")
-      await expect(assistantHeader.locator("[data-openbio-avatar='director'] svg")).toBeVisible()
+      await expect(assistantHeader.locator("[data-openbio-avatar='director'][data-avatar-mode='photo'] img")).toBeVisible()
       await expect(assistantHeader).toHaveCSS("border-inline-start-color", "rgb(201, 167, 90)")
 
       // Delegated Bob task renders as a specialist stream card instead of a raw task row.
@@ -311,7 +311,7 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       await expect(specialistCard).toContainText("AI Agent · read-only")
       await expect(specialistCard).toContainText("Review complete")
       await expect(specialistCard).toContainText("primary endpoint and estimand")
-      await expect(specialistCard.locator("[data-openbio-avatar='bob-biostats'] svg")).toBeVisible()
+      await expect(specialistCard.locator("[data-openbio-avatar='bob-biostats'][data-avatar-mode='photo'] img")).toBeVisible()
 
       const sendToAgent = page.locator('[data-action="openbio-send-to-agent"]')
       await expect(sendToAgent).toBeVisible()

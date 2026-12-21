@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createSignal, Match, Show, Switch } from "solid-js"
 import type { VirtualTeamId, VirtualTeamMember } from "./virtual-team"
 
 type HumanId = Exclude<VirtualTeamId, "ectd-publisher">
@@ -30,8 +30,21 @@ export function virtualTeamPortraitProfile(id: VirtualTeamId): PortraitProfile |
 }
 
 function isLocalPortraitSource(source: string) {
-  if (source.startsWith("/") || source.startsWith("./") || source.startsWith("../")) return true
-  return source.startsWith("data:image/") || source.startsWith("blob:")
+  if (!source || source.startsWith("//")) return false
+  if (/^[a-z][a-z0-9+.-]*:/i.test(source)) {
+    return source.startsWith("data:image/") || source.startsWith("blob:")
+  }
+  return source.startsWith("/") || source.startsWith("./") || source.startsWith("../")
+}
+
+export function resolveLocalPortraitSource(
+  member: VirtualTeamMember,
+  photoSrc?: string,
+): string | undefined {
+  if (member.kind === "utility" || member.id === "ectd-publisher") return undefined
+  const source = (photoSrc ?? member.photoSrc)?.trim()
+  if (!source || !isLocalPortraitSource(source)) return undefined
+  return source
 }
 
 export function VirtualTeamAvatar(props: {
@@ -41,38 +54,35 @@ export function VirtualTeamAvatar(props: {
   class?: string
 }) {
   const size = () => props.size ?? 36
-  const [available, setAvailable] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
 
-  const portraitSource = () => {
-    const source = props.photoSrc ?? props.member.photoSrc
-    if (!source || !isLocalPortraitSource(source)) return undefined
-    return source
-  }
+  const portraitSource = () => resolveLocalPortraitSource(props.member, props.photoSrc)
+  const showPhoto = () => Boolean(portraitSource()) && !failed()
 
   createEffect(() => {
-    const source = portraitSource()
-    setAvailable(false)
-    if (!source || typeof Image === "undefined") return
-    const image = new Image()
-    image.onload = () => setAvailable(true)
-    image.onerror = () => setAvailable(false)
-    image.src = source
-    onCleanup(() => {
-      image.onload = null
-      image.onerror = null
-    })
+    portraitSource()
+    setFailed(false)
   })
 
   return (
     <span
       data-openbio-avatar={props.member.id}
       data-avatar-kind={props.member.kind}
+      data-avatar-mode={showPhoto() ? "photo" : "svg"}
       class={`openbio-team-avatar ${props.class ?? ""}`}
       style={{ width: `${size()}px`, height: `${size()}px` }}
       aria-hidden="true"
     >
-      <Show when={available() && portraitSource()} fallback={<InlinePortrait member={props.member} size={size()} />}>
-        <img src={portraitSource()} alt="" width={size()} height={size()} />
+      <Show when={showPhoto()} fallback={<InlinePortrait member={props.member} size={size()} />}>
+        <img
+          src={portraitSource()}
+          alt=""
+          width={size()}
+          height={size()}
+          loading="eager"
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
       </Show>
     </span>
   )

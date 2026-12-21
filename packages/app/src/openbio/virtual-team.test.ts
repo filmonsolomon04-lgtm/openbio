@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { nextAdoptedPair, sessionPairCategory } from "./pair"
 import {
   applyConsultRouting,
@@ -20,6 +20,9 @@ import {
   VIRTUAL_TEAM_MEMBERS,
   type VirtualTeamId,
 } from "./virtual-team"
+
+import { resolveLocalPortraitSource } from "./virtual-team-avatar"
+import { VIRTUAL_TEAM_PORTRAITS, virtualTeamPortraitSrc } from "./virtual-team-portraits"
 
 const EXPECTED_IDS: VirtualTeamId[] = [
   "director",
@@ -247,6 +250,48 @@ describe("virtual team registry", () => {
     for (const member of VIRTUAL_TEAM_MEMBERS) {
       if (!member.photoSrc) continue
       expect(member.photoSrc).toMatch(/^(\/|\.\/|\.\.\/|data:image\/|blob:)/)
+      expect(member.photoSrc).not.toMatch(/^https?:\/\//i)
     }
+  })
+
+  test("wires all 10 optimized local webp portraits and keeps eCTD Publisher on its SVG emblem", () => {
+    const humanIds = EXPECTED_IDS.filter((id) => id !== "ectd-publisher")
+    expect(Object.keys(VIRTUAL_TEAM_PORTRAITS).sort()).toEqual([...humanIds].sort())
+    let totalBytes = 0
+    for (const id of humanIds) {
+      const member = getVirtualTeamMember(id)!
+      const photoSrc = member.photoSrc
+      expect(member.kind).toBe("human")
+      expect(photoSrc).toBeDefined()
+      if (!photoSrc) throw new Error(`${id} is missing a local portrait source`)
+      expect(photoSrc).not.toMatch(/^https?:\/\//i)
+      expect(virtualTeamPortraitSrc(id) ?? "missing").toBe(photoSrc)
+      expect((VIRTUAL_TEAM_PORTRAITS as Record<string, string>)[id]).toBe(photoSrc)
+      expect(resolveLocalPortraitSource(member)).toBe(photoSrc)
+      const portraitPath = new URL(`./assets/portraits/${id}.webp`, import.meta.url)
+      expect(existsSync(portraitPath), `${id}.webp exists`).toBe(true)
+      const stats = statSync(portraitPath)
+      totalBytes += stats.size
+      expect(stats.size).toBeGreaterThan(8 * 1024)
+      expect(stats.size).toBeLessThan(120 * 1024)
+    }
+    expect(totalBytes).toBeLessThan(1024 * 1024)
+
+    const publisher = getVirtualTeamMember("ectd-publisher")!
+    expect(publisher.kind).toBe("utility")
+    expect(publisher.photoSrc).toBeUndefined()
+    expect(virtualTeamPortraitSrc("ectd-publisher")).toBeUndefined()
+    expect(resolveLocalPortraitSource(publisher, "/local/publisher.webp")).toBeUndefined()
+    expect(resolveLocalPortraitSource(publisher, "https://example.com/publisher.webp")).toBeUndefined()
+
+    const sophie = getVirtualTeamMember("sophie-reg")!
+    expect(resolveLocalPortraitSource(sophie, "https://example.com/sophie.webp")).toBeUndefined()
+    expect(resolveLocalPortraitSource(sophie, "http://example.com/sophie.webp")).toBeUndefined()
+    expect(resolveLocalPortraitSource(sophie, "//example.com/sophie.webp")).toBeUndefined()
+    expect(resolveLocalPortraitSource(sophie, "/local/sophie.webp")).toBe("/local/sophie.webp")
+    expect(resolveLocalPortraitSource(sophie, "data:image/webp;base64,abc")).toBe(
+      "data:image/webp;base64,abc",
+    )
+    expect(resolveLocalPortraitSource(sophie, "blob:local-portrait")).toBe("blob:local-portrait")
   })
 })

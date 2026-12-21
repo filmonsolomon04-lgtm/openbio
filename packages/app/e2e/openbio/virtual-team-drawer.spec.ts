@@ -234,8 +234,33 @@ test.describe("OpenBio Virtual Team drawer and consult routing", () => {
       await expect(drawer.locator("[data-section='core'] [data-openbio-team-card]")).toHaveCount(7)
       await expect(drawer.locator("[data-section='review'] [data-openbio-team-card]")).toHaveCount(2)
       await expect(drawer.locator("[data-section='utility'] [data-openbio-team-card]")).toHaveCount(1)
-      await expect(drawer.locator("[data-openbio-team-card] [data-openbio-avatar] svg")).toHaveCount(11)
-      await expect(drawer.locator("[data-openbio-team-card] img")).toHaveCount(0)
+      await expect(drawer.locator("[data-openbio-team-card] [data-openbio-avatar]")).toHaveCount(11)
+      await expect(
+        drawer.locator("[data-openbio-team-card] [data-openbio-avatar][data-avatar-mode='photo']"),
+      ).toHaveCount(10)
+      await expect(
+        drawer.locator("[data-openbio-team-card] [data-openbio-avatar][data-avatar-mode='svg']"),
+      ).toHaveCount(1)
+      await expect(
+        drawer.locator(
+          "[data-openbio-team-card] [data-openbio-avatar][data-avatar-kind='utility'][data-avatar-mode='svg'] svg",
+        ),
+      ).toHaveCount(1)
+      const photoAvatars = drawer.locator(
+        "[data-openbio-team-card] [data-openbio-avatar][data-avatar-mode='photo'] img",
+      )
+      await expect(photoAvatars).toHaveCount(10)
+      await expect
+        .poll(async () =>
+          photoAvatars.evaluateAll((images) =>
+            images.every((image) => {
+              const img = image as HTMLImageElement
+              const src = img.getAttribute("src") ?? ""
+              return img.complete && img.naturalWidth > 0 && !/^https?:/i.test(src)
+            }),
+          ),
+        )
+        .toBe(true)
       for (const name of [
         "Elena · Project Director",
         "Sophie",

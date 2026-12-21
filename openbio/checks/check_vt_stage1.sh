@@ -290,12 +290,17 @@ if not os.path.isdir(dist):
     print("fail|packages/app/dist is missing")
     raise SystemExit(0)
 
-markers = {"data-openbio-avatar": False, "openbio-specialist-card": False}
+markers = {"data-openbio-avatar": False, "openbio-specialist-card": False, "data-avatar-mode": False, "data-portrait-mode": False}
 avatar_tokens = ("gravatar", "dicebear", "ui-avatars", "pravatar", "robohash", "cloudinary", "imgur")
 url_pattern = re.compile(r"https?://[^\s\"'<>`)]+")
 img_external = re.compile(r"<img[^>]+src=[\"']https?://", re.IGNORECASE)
 bad = []
 checked = 0
+portrait_files = []
+for root, _, files in os.walk(dist):
+    for name in files:
+        if name.endswith(".webp"):
+            portrait_files.append(os.path.join(root, name))
 for root, _, files in os.walk(dist):
     for name in files:
         if not name.endswith((".js", ".html", ".css", ".mjs")):
@@ -320,10 +325,13 @@ for root, _, files in os.walk(dist):
 if not all(markers.values()):
     missing = ", ".join(name for name, found in markers.items() if not found)
     print(f"fail|rebuilt dist is missing Virtual Team markers: {missing}")
+elif len(portrait_files) < 10:
+    print(f"fail|expected 10 bundled local .webp portraits in dist, found {len(portrait_files)}")
 elif bad:
     print("fail|external avatar URLs in dist: " + ", ".join(bad[:5]))
 else:
-    print(f"ok|inline Virtual Team portraits present in dist, 0 external avatar URLs across {checked} assets")
+    total_kb = sum(os.path.getsize(path) for path in portrait_files) / 1024
+    print(f"ok|{len(portrait_files)} bundled local .webp portraits ({total_kb:.1f} KB) and photo-mode tile markers present in dist, 0 external avatar URLs across {checked} assets")
 PY
 )
 if [ "${row5_out#ok|}" != "$row5_out" ]; then

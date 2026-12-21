@@ -1,7 +1,7 @@
 import { For, Show, createMemo } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { HuddleTileStatus } from "./huddle-state"
-import { VirtualTeamAvatar, virtualTeamPortraitProfile } from "./virtual-team-avatar"
+import { resolveLocalPortraitSource, VirtualTeamAvatar, virtualTeamPortraitProfile } from "./virtual-team-avatar"
 import type { VirtualTeamMember } from "./virtual-team"
 
 export type HuddleTileReplayState = "idle" | "loading" | "playing"
@@ -42,6 +42,8 @@ export function HuddleTile(props: {
   const level = () => (isSpeaking() ? clamp(props.audioLevel) : 0)
   const profile = () => virtualTeamPortraitProfile(props.member.id)
   const skin = () => profile()?.skin ?? "#e8c4a2"
+  const hasPhoto = () => Boolean(resolveLocalPortraitSource(props.member))
+  const isPhotoTile = () => hasPhoto()
 
   const mouthRy = () => 0.55 + level() * 2.9
   const mouthOpacity = () => (isSpeaking() ? 0.95 : 0.55)
@@ -49,6 +51,13 @@ export function HuddleTile(props: {
     if (!isSpeaking()) return undefined
     const pulse = Math.sin(level() * Math.PI)
     return `rotate(${(level() * 2.4 - 0.8).toFixed(2)}deg) translateY(${(pulse * -1.4).toFixed(2)}px)`
+  }
+  const portraitMotion = () => {
+    if (!isSpeaking()) return undefined
+    if (!isPhotoTile()) return headTilt()
+    const scale = 1.015 + level() * 0.02
+    const lift = level() * 2
+    return `scale(${scale.toFixed(4)}) translateY(${(-lift).toFixed(2)}px)`
   }
 
   const barHeight = (index: number) => {
@@ -87,6 +96,7 @@ export function HuddleTile(props: {
       data-testid="openbio-huddle-tile"
       data-agent-id={props.member.id}
       data-chair={props.chair ? "true" : undefined}
+      data-portrait-mode={isPhotoTile() ? "photo" : "svg"}
       data-speaking={isSpeaking() ? "true" : "false"}
       data-state={props.status}
       class="openbio-huddle-tile"
@@ -96,7 +106,7 @@ export function HuddleTile(props: {
         "openbio-huddle-tile-spoken": props.status === "spoken",
         "openbio-huddle-tile-chair": props.chair === true,
       }}
-      style={`--openbio-huddle-accent:${props.member.accent};--openbio-huddle-blink-delay:${stagger() * 470}ms;--openbio-huddle-breathe-delay:${stagger() * 330}ms`}
+      style={`--openbio-huddle-accent:${props.member.accent};--openbio-huddle-level:${level().toFixed(3)};--openbio-huddle-blink-delay:${stagger() * 470}ms;--openbio-huddle-breathe-delay:${stagger() * 330}ms`}
     >
       <div class="openbio-huddle-stage">
         <div class="openbio-huddle-stage-backdrop" aria-hidden="true">
@@ -111,24 +121,26 @@ export function HuddleTile(props: {
         <div
           class="openbio-huddle-portrait-wrap"
           classList={{ "openbio-huddle-portrait-speaking": isSpeaking() }}
-          style={headTilt() ? { transform: headTilt() } : undefined}
+          style={portraitMotion() ? { transform: portraitMotion() } : undefined}
         >
           <VirtualTeamAvatar member={props.member} size={176} class="openbio-huddle-portrait" />
-          <svg class="openbio-huddle-face-overlay" viewBox="0 0 64 64" aria-hidden="true">
-            <g class="openbio-huddle-eyelids">
-              <rect x="25.9" y="27.1" width="3.1" height="2.7" rx="1.1" fill={skin()} />
-              <rect x="35.1" y="27.1" width="3.1" height="2.7" rx="1.1" fill={skin()} />
-            </g>
-            <ellipse
-              class="openbio-huddle-mouth"
-              cx="32"
-              cy="34.85"
-              rx="3.25"
-              ry={mouthRy()}
-              fill="#7e4f4f"
-              opacity={mouthOpacity()}
-            />
-          </svg>
+          <Show when={!isPhotoTile()}>
+            <svg class="openbio-huddle-face-overlay" viewBox="0 0 64 64" aria-hidden="true">
+              <g class="openbio-huddle-eyelids">
+                <rect x="25.9" y="27.1" width="3.1" height="2.7" rx="1.1" fill={skin()} />
+                <rect x="35.1" y="27.1" width="3.1" height="2.7" rx="1.1" fill={skin()} />
+              </g>
+              <ellipse
+                class="openbio-huddle-mouth"
+                cx="32"
+                cy="34.85"
+                rx="3.25"
+                ry={mouthRy()}
+                fill="#7e4f4f"
+                opacity={mouthOpacity()}
+              />
+            </svg>
+          </Show>
         </div>
 
         <Show when={isSpeaking()}>
