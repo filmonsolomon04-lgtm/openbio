@@ -149,13 +149,6 @@ export function VirtualTeamTaskCard(props: { part: ToolPart; member: VirtualTeam
   )
 }
 
-function huddleModeLabelKey(mode: ParsedHuddlePromptMessage["mode"]) {
-  if (mode === "mock-fda-pre-ind") return "openbio.huddle.mode.mockFdaPreInd" as const
-  if (mode === "mock-fda-type-c") return "openbio.huddle.mode.mockFdaTypeC" as const
-  if (mode === "mock-ema-sa") return "openbio.huddle.mode.mockEmaSa" as const
-  return "openbio.huddle.mode.strategy" as const
-}
-
 export function HuddlePromptUserBubble(props: {
   parsed: ParsedHuddlePromptMessage
   partID?: string
@@ -167,7 +160,6 @@ export function HuddlePromptUserBubble(props: {
       : undefined
   const label = () =>
     language.t("openbio.huddle.archivedPill", {
-      mode: language.t(huddleModeLabelKey(props.parsed.mode)),
       topic: props.parsed.topic,
     })
   return (

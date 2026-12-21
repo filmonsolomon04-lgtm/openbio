@@ -143,6 +143,7 @@ export type HuddleState = {
   mode: HuddleMode
   roundType: HuddleRoundType
   topic: string
+  agenda: string
   roster: VirtualTeamId[]
   wrapUp: boolean
   audioEnabled: boolean
@@ -155,7 +156,9 @@ export type HuddleState = {
   readyForWrapUp: boolean
   beatCount: number
   wrapUpPlan: string
+  editablePlanText: string
   wrappedUp: boolean
+  activeSpecialistId: VirtualTeamId | null
   error: HuddleRosterError | string | null
 }
 
@@ -188,6 +191,7 @@ export function createDefaultHuddleState(): HuddleState {
     mode: HUDDLE_DEFAULT_MODE,
     roundType: HUDDLE_DEFAULT_ROUND_TYPE,
     topic: "",
+    agenda: "",
     roster: [...HUDDLE_DEFAULT_SPECIALISTS],
     wrapUp: true,
     audioEnabled: true,
@@ -200,7 +204,9 @@ export function createDefaultHuddleState(): HuddleState {
     readyForWrapUp: false,
     beatCount: 0,
     wrapUpPlan: "",
+    editablePlanText: "",
     wrappedUp: false,
+    activeSpecialistId: null,
     error: null,
   }
 }
@@ -268,6 +274,7 @@ export function createHuddleState() {
   }
 
   const setTopic = (topic: string) => setState("topic", topic)
+  const setAgenda = (agenda: string) => setState("agenda", agenda)
   const setWrapUp = (value: boolean) => {
     if (isMockAgencyMode(state.mode)) {
       setState("wrapUp", true)
@@ -295,7 +302,9 @@ export function createHuddleState() {
     setState("readyForWrapUp", false)
     setState("beatCount", 0)
     setState("wrapUpPlan", "")
+    setState("editablePlanText", "")
     setState("wrappedUp", false)
+    setState("activeSpecialistId", null)
     setState("activeAgentId", null)
     setState("error", null)
     setState("status", "active")
@@ -336,7 +345,9 @@ export function createHuddleState() {
   const setReadyForWrapUp = (value: boolean) => setState("readyForWrapUp", Boolean(value))
   const setBeatCount = (value: number) => setState("beatCount", Math.max(0, value))
   const setWrapUpPlan = (plan: string) => setState("wrapUpPlan", plan)
+  const setEditablePlanText = (plan: string) => setState("editablePlanText", plan)
   const setWrappedUp = (value: boolean) => setState("wrappedUp", Boolean(value))
+  const setActiveSpecialist = (id: VirtualTeamId | null) => setState("activeSpecialistId", id)
 
   const setError = (error: string | null) => setState("error", error)
 
@@ -347,6 +358,7 @@ export function createHuddleState() {
     setMode,
     setRoundType,
     setTopic,
+    setAgenda,
     setWrapUp,
     setAudioEnabled,
     setStatus,
@@ -362,7 +374,9 @@ export function createHuddleState() {
     setReadyForWrapUp,
     setBeatCount,
     setWrapUpPlan,
+    setEditablePlanText,
     setWrappedUp,
+    setActiveSpecialist,
     setError,
   }
 }

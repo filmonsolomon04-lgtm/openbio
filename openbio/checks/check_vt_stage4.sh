@@ -115,7 +115,7 @@ else
   tail -n 80 "$row1_log"
 fi
 
-# Row 2: Team Huddle Playwright E2E.
+# Row 2: Team Meeting Playwright E2E.
 row2_log="$TMP/row2.log"
 E2E_PORT="${PLAYWRIGHT_PORT:-3000}"
 if (
@@ -124,9 +124,9 @@ if (
       bun run test:e2e e2e/openbio/team-huddle.spec.ts
 ) >"$row2_log" 2>&1; then
   e2e_summary=$(grep -E '[0-9]+ passed' "$row2_log" | tail -n 1)
-  pass "Team Huddle Playwright E2E: Elena-chaired one-speaker-at-a-time discovery, wrap-up plan + Agent handoff, Follow-up/Mock FDA, Hands-Free VAD, Export Minutes, archived pills, 0 external requests (${e2e_summary:-passed})"
+  pass "Team Meeting Playwright E2E: dropdown-free setup, natural CRO-call flywheel + KEEP_SILENT back-and-forth, editable action plan + edited Agent handoff, layout/caption fixes, Hands-Free VAD, Export Minutes, archived pills, 0 external requests (${e2e_summary:-passed})"
 else
-  fail "Team Huddle Playwright E2E: Elena-chaired one-speaker-at-a-time discovery, wrap-up plan + Agent handoff, Follow-up/Mock FDA, Hands-Free VAD, Export Minutes, archived pills, 0 external requests"
+  fail "Team Meeting Playwright E2E: dropdown-free setup, natural CRO-call flywheel + KEEP_SILENT back-and-forth, editable action plan + edited Agent handoff, layout/caption fixes, Hands-Free VAD, Export Minutes, archived pills, 0 external requests"
   tail -n 120 "$row2_log"
 fi
 
@@ -174,7 +174,7 @@ if [ "$server_ok" -ne 1 ]; then
 fi
 
 if [ "$server_ok" -ne 1 ]; then
-  fail "live read-only Elena-chaired Mock FDA discovery + wrap-up on 127.0.0.1:4096 (no healthy local backend)"
+  fail "live read-only Team Meeting discovery + wrap-up on 127.0.0.1:4096 (no healthy local backend)"
 else
   row3_out=$(python3 - "$PW" "$WS" "$API" "$SESSION_FILE" <<'PY'
 import base64
@@ -352,11 +352,11 @@ def chair_opening_body(topic, specialists):
         [
             "You are Elena (director) · Project Director, the Meeting Chair opening this Mock FDA Pre-IND Meeting Rehearsal.",
             "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
-            "Call round: Round 1 · Kickoff Discovery.",
+            "Call focus: get to know the program naturally and gather what we need for a practical first draft.",
             f"Meeting topic: {topic}",
             "Specialists joining the call: " + ", ".join(f"{name} ({agent})" for agent, name in specialists) + ".",
             "Agency focus: FDA Pre-IND alignment and briefing package questions.",
-            "Open the call out loud right now in 2–3 short spoken sentences with zero preamble boilerplate. Name the specialists joining, frame gathering what we need for a solid first draft, and ask one crisp opening discovery question or pass the mic to at most one specialist with a trailing line NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none.",
+            "Open the call warmly in 2–3 natural spoken sentences with zero preamble boilerplate. Thank the user for setting up the call, name the teammates joining, invite a brief overview of what they are working on and hoping to achieve, and finish with NEXT_SPEAKER: none.",
         ]
     )
 
@@ -383,14 +383,14 @@ def chair_routing_body(topic, user_message, prior, facts, open_questions, beat_c
             lines.append(f"- {question}")
     lines.append(f"Discovery beat count so far: {beat_count}.")
     lines.append(
-        "React in 1 short spoken sentence (max ~25 words), extract newly confirmed facts as trailing FACT: lines and unknowns as OPEN: lines, and choose at most one specialist with NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none. When ready for wrap-up use NEXT_SPEAKER: none and READY_FOR_WRAPUP: true."
+        "React warmly in 1 natural spoken sentence (max ~25 words), extract newly confirmed facts as trailing FACT: lines and open threads as OPEN: lines, and choose at most one specialist with NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none. You may add KEEP_SILENT: true during specialist back-and-forth. When ready for wrap-up use NEXT_SPEAKER: none and READY_FOR_WRAPUP: true."
     )
     return "\n".join(lines)
 
 
 def discovery_specialist_body(speaker, agent, lens, topic, user_message, prior, facts):
     lines = [
-        f"You are {speaker} ({agent}) · {lens[1]}, a senior peer specialist on this Mock FDA Pre-IND Meeting Rehearsal (Round 1 · Kickoff Discovery).",
+        f"You are {speaker} ({agent}) · {lens[1]}, a senior peer specialist on this Mock FDA Pre-IND Meeting Rehearsal.",
         "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
         f"Your discipline lens: {lens[0]}.",
         f"Meeting topic: {topic}",
@@ -406,14 +406,14 @@ def discovery_specialist_body(speaker, agent, lens, topic, user_message, prior, 
         for fact in facts:
             lines.append(f"- {fact}")
     lines.append(
-        "Act like an experienced regulatory peer qualifying the project. Speak in 1–2 crisp, natural spoken sentences (max ~45 words) and ask 1 razor-sharp, high-leverage qualifying question in your discipline so the upcoming first draft gets sharper. Do NOT dump a full plan or multi-bullet essay during the call."
+        "Act like a warm, experienced regulatory peer. Speak in 1–2 short, natural spoken sentences (max ~45 words). Directly respond to what the user just said or asked, then ask at most ONE single, clear, conversational follow-up question in your discipline. Do NOT dump a full plan or multi-bullet essay during the call."
     )
     return "\n".join(lines)
 
 
 def wrapup_plan_body(topic, prior, facts, open_questions):
     lines = [
-        "You are Elena (director) · Project Director, the Meeting Chair closing this Mock FDA Pre-IND Meeting Rehearsal (Round 1 · Kickoff Discovery) and producing the wrap-up package.",
+        "You are Elena (director) · Project Director, the Meeting Chair closing this Mock FDA Pre-IND Meeting Rehearsal and producing the written actions for review.",
         "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
         f"Meeting topic: {topic}",
         "Agency focus: FDA Pre-IND alignment and briefing package questions.",
@@ -433,11 +433,11 @@ def wrapup_plan_body(topic, prior, facts, open_questions):
     lines.extend(
         [
             "Begin with a crisp 2-sentence spoken closing summary in plain spoken English, then produce these four clearly labeled Markdown sections:",
-            "1. **Confirmed Project Brief & Decisions**",
-            "2. **Scoped Draft Plan (for Agent Mode)** — concrete focused steps for the next draft.",
+            "1. **Meeting Summary & Confirmed Facts**",
+            "2. **Proposed Action Plan (for Agent Mode)** — concrete focused steps for the next draft.",
             "3. **Specialist Action Items** — include at least one specialist-tagged action item for sophie-reg and one for bob-biostats as single-line bullets in this exact format:",
             "- **[<agentId> | <High|Medium|Low>]** <Action Title> — <Concrete task or suggested prompt>",
-            "4. **Follow-Up Review Call Agenda** — 2–3 specific checkpoints for the review call.",
+            "4. **Suggested Next Call Checkpoints** — 2–3 specific checkpoints for the next call.",
             "Sort action items High → Medium → Low (High first, then Medium, then Low) and do not use long tables or preamble boilerplate.",
             "Use only valid OpenBio Virtual Team specialist IDs: " + ", ".join(sorted(valid_agents)) + ".",
         ]
@@ -650,9 +650,9 @@ print(outcome)
 PY
 )
   if [ "${row3_out#ok|}" != "$row3_out" ]; then
-    pass "live read-only Elena-chaired Mock FDA discovery + wrap-up on 127.0.0.1:4096 (${row3_out#ok|})"
+    pass "live read-only Team Meeting discovery + wrap-up on 127.0.0.1:4096 (${row3_out#ok|})"
   else
-    fail "live read-only Elena-chaired Mock FDA discovery + wrap-up on 127.0.0.1:4096 (${row3_out#fail|})"
+    fail "live read-only Team Meeting discovery + wrap-up on 127.0.0.1:4096 (${row3_out#fail|})"
   fi
 fi
 
@@ -840,8 +840,8 @@ markers = {
     "openbio-huddle-tile": False,
     "openbio-huddle-handsfree-btn": False,
     "openbio-huddle-interrupt-btn": False,
-    "openbio-huddle-mode-select": False,
-    "openbio-huddle-round-select": False,
+    "openbio-meeting-agenda-input": False,
+    "openbio-meeting-plan-editor": False,
     "openbio-huddle-caption": False,
     "openbio-huddle-facts": False,
     "openbio-huddle-wrapup-btn": False,
@@ -851,10 +851,12 @@ markers = {
     "openbio-huddle-send-agent-btn": False,
     "openbio-huddle-transcript": False,
     "openbio-huddle-actions": False,
+    "Team Meeting": False,
+    "Start Team Meeting": False,
+    "Leave Meeting": False,
     "Meeting Chair": False,
-    "Round 1 · Kickoff Discovery": False,
-    "Follow-up Review Call": False,
-    "Send Full Plan to Agent": False,
+    "Written Action Plan (edit before approving)": False,
+    "Approve & Send to Agent": False,
     "Mock FDA Pre-IND Rehearsal": False,
     "Hands-Free Call": False,
 }

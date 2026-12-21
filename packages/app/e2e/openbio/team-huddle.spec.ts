@@ -99,215 +99,284 @@ function silentWav(seconds: number) {
 const WAV_BYTES = silentWav(1.8)
 
 const OPENING_REPLY =
-  "Welcome to Round 1 Kickoff Discovery. I'm Elena, chairing today with Sophie, Jenny, and Bob. To get us a strong first draft, what is the asset stage and main goal for this briefing?\nNEXT_SPEAKER: none"
+  "Hi, thanks so much for setting up this call — I have Sophie, Jenny, Bob, and Marcus here with me today. We're looking forward to hearing a brief overview of the PEG IGF-1 program for DMD and what you're hoping to achieve. Where would you like to start?\nNEXT_SPEAKER: none"
 
-test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
-  test("auto-opens with Elena as Meeting Chair, routes to one specialist at a time, highlights wrap-up, builds the scoped plan, and hands it to Agent", async ({
+test.describe("OpenBio Stage 4 Team Meeting CRO-call flywheel", () => {
+  test("uses Team Meeting labels, dropdown-free setup, natural back-and-forth, and hands off the edited written plan to Agent", async ({
     page,
   }) => {
     test.setTimeout(240_000)
     const routingBeatOne = [
-      "Great — that gives us a clear starting point for the briefing.",
-      "FACT: Asset is Phase 1/2",
-      "FACT: Goal is a US pre-IND briefing",
+      "Thanks — that gives us a clear picture of the program to start with.",
+      "FACT: Asset is PEG IGF-1 for DMD",
+      "FACT: Goal is IND-enabling studies",
       "OPEN: Which clinical endpoint anchors the package?",
       "NEXT_SPEAKER: sophie-reg",
     ].join("\n")
     const routingBeatTwo = [
-      "I think we have enough to put together a solid first draft for you to review — does this feel like a good stopping point for this round, or is there anything else you want us to factor in before we go draft it and schedule a follow-up review call?",
-      "FACT: Primary endpoint is overall survival",
+      "FACT: Prior FDA Type C meeting completed",
+      "NEXT_SPEAKER: sophie-reg",
+      "KEEP_SILENT: true",
+    ].join("\n")
+    const routingBeatThree = [
+      "I think we've covered a lot of solid ground for a first draft — do you feel we've covered everything for now so we can put together the written actions for your review, or is there anything else you want to dig into first?",
       "NEXT_SPEAKER: none",
       "READY_FOR_WRAPUP: true",
     ].join("\n")
+    const uneditedMarker = "UNEDITED_WRAPUP_MARKER"
     const wrapUpReply = [
-      "Thanks everyone — we have enough for a focused first draft, and the team will regroup on the endpoint and CMC checkpoints.",
+      "Thanks everyone — we have enough for a focused first draft, and the team will regroup on the clinical and CMC checkpoints.",
+      uneditedMarker,
       "",
-      "## Confirmed Project Brief & Decisions",
-      "- Phase 1/2 asset targeting a US pre-IND briefing.",
-      "- Primary endpoint is overall survival.",
+      "## Meeting Summary & Confirmed Facts",
+      "- PEG IGF-1 asset for DMD targeting IND-enabling studies.",
+      "- Prior FDA Type C meeting completed.",
       "",
-      "## Scoped Draft Plan (for Agent Mode)",
-      "1. Draft the clinical overview and overall survival endpoint rationale.",
+      "## Proposed Action Plan (for Agent Mode)",
+      "1. Draft the clinical overview and endpoint rationale.",
       "2. Add a concise Module 3 gap summary.",
       "",
       "## Specialist Action Items",
       "- **[bob-biostats | High]** Draft endpoint estimand — Pre-specify the overall survival analysis.",
       "",
-      "## Follow-Up Review Call Agenda",
+      "## Suggested Next Call Checkpoints",
       "- Review the endpoint estimand and sensitivity plan.",
       "- Confirm CMC release specifications.",
     ].join("\n")
     const harness = await setupHuddleHarness(page, {
       replyFor: ({ agent, text }) => {
         if (agent === "director") {
-          if (text.includes("Latest answer from the user: We have a Phase 1/2 asset")) return routingBeatOne
-          if (text.includes("Latest answer from the user: Use overall survival")) return routingBeatTwo
-          if (text.includes("Scoped Draft Plan (for Agent Mode)")) return wrapUpReply
+          if (text.includes("Latest message from the user: We're developing")) return routingBeatOne
+          if (text.includes("Latest message from the user: We had a Type C meeting")) return routingBeatTwo
+          if (text.includes("Latest message from the user: That covers everything")) return routingBeatThree
+          if (text.includes("Proposed Action Plan (for Agent Mode)")) return wrapUpReply
           if (text.includes("opening this")) return OPENING_REPLY
           return "Let's keep going.\nNEXT_SPEAKER: none"
         }
         if (agent === "sophie-reg") {
-          return "Quick qualifying question: have you had any prior FDA interaction or feedback on this asset?"
+          if (text.includes("Latest message from the user: We had a Type C meeting")) {
+            return "Great context — should we pre-specify a sensitivity analysis around the endpoint you have in mind?"
+          }
+          return "Have you had any earlier FDA interaction on this asset, and is there a target endpoint in mind yet?"
         }
         if (agent === "bob-biostats") {
-          return "Which endpoint estimand assumption is most uncertain for the power calculation?"
+          return "Which endpoint assumption is most uncertain for the power calculation?"
         }
-        return "Specialist should not be called in this discovery beat."
+        return "Specialist should not be called in this meeting beat."
       },
     })
     try {
       await page.goto("/")
       await expectAppVisible(page.locator('[data-component="openbio-composer"]'))
-      await page.locator('[data-testid="openbio-home-huddle-btn"]').click()
+      const homeMeetingButton = page.locator('[data-testid="openbio-home-huddle-btn"]')
+      await expect(homeMeetingButton).toContainText("Team Meeting")
+      await homeMeetingButton.click()
 
       const huddleView = page.locator('[data-testid="openbio-huddle-view"]')
       await expect(huddleView).toBeVisible()
       await expect(huddleView.locator('[data-testid="openbio-huddle-setup"]')).toBeVisible()
-      const roundSelect = huddleView.locator('[data-testid="openbio-huddle-round-select"]')
-      await expect(roundSelect).toHaveValue("kickoff")
+      await expect(huddleView.locator("h2")).toHaveText("Team Meeting")
+      // Dropdown-free setup: no Huddle Mode or Call Round selects.
+      await expect(huddleView.locator('[data-testid="openbio-huddle-mode-select"]')).toHaveCount(0)
+      await expect(huddleView.locator('[data-testid="openbio-huddle-round-select"]')).toHaveCount(0)
       await expect(huddleView.locator('[data-testid="openbio-huddle-roster-count"]')).toHaveText("4 selected")
 
-      const marcusCheckbox = huddleView.locator(
-        '[data-testid="openbio-huddle-specialist-checkbox"][data-agent-id="marcus-cmc"]',
-      )
-      await marcusCheckbox.uncheck()
-      await expect(huddleView.locator('[data-testid="openbio-huddle-roster-count"]')).toHaveText("3 selected")
-      await huddleView
-        .locator('[data-testid="openbio-huddle-topic-input"]')
-        .fill("Phase 1/2 PIND Strategy Review")
-      await huddleView.locator('[data-testid="openbio-huddle-start-btn"]').click()
+      const topicInput = huddleView.locator('[data-testid="openbio-huddle-topic-input"]')
+      await expect(topicInput).toHaveValue("")
+      await topicInput.fill("IND-enabling studies PEG IGF-1 in DMD")
+      const agendaInput = huddleView.locator('[data-testid="openbio-meeting-agenda-input"]')
+      await expect(agendaInput).toBeVisible()
+      await agendaInput.fill("Confirm regulatory path, clinical endpoint plan, and CMC expectations.")
+      const startButton = huddleView.locator('[data-testid="openbio-huddle-start-btn"]')
+      await expect(startButton).toContainText("Start Team Meeting")
+      await startButton.click()
 
-      // Elena is visibly the Meeting Chair alongside the selected specialists.
+      // Elena is visually the Meeting Chair with all 5 tiles in a compact 3-across, 2-row desktop grid.
       const tiles = huddleView.locator('[data-testid="openbio-huddle-tile"]')
-      await expect(tiles).toHaveCount(4)
+      await expect(tiles).toHaveCount(5)
       const elenaTile = huddleView.locator('[data-testid="openbio-huddle-tile"][data-agent-id="director"]')
-      const sophieTile = huddleView.locator('[data-testid="openbio-huddle-tile"][data-agent-id="sophie-reg"]')
-      const jennyTile = huddleView.locator('[data-testid="openbio-huddle-tile"][data-agent-id="jenny-md"]')
       await expect(elenaTile).toBeVisible()
       await expect(elenaTile).toHaveAttribute("data-chair", "true")
-      await expect(elenaTile).toContainText("Elena")
       await expect(elenaTile).toContainText("Meeting Chair")
-      await expect(sophieTile).toBeVisible()
-      await expect(jennyTile).toBeVisible()
+      const gridColumns = await huddleView
+        .locator(".openbio-huddle-grid")
+        .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length)
+      expect(gridColumns).toBe(3)
+      const marcusTile = huddleView.locator('[data-testid="openbio-huddle-tile"][data-agent-id="marcus-cmc"]')
+      const tileBox = await marcusTile.boundingBox()
+      const replayBox = await marcusTile
+        .locator('[data-testid="openbio-huddle-tile-replay-btn"]')
+        .boundingBox()
+      expect(tileBox).toBeTruthy()
+      expect(replayBox).toBeTruthy()
+      expect(replayBox!.y + replayBox!.height).toBeLessThanOrEqual(tileBox!.y + tileBox!.height + 2)
 
-      // The call auto-opens out loud as soon as Start is clicked — no cold silent room.
+      // Warm natural opening auto-runs aloud and fills the untruncated caption bar.
       const caption = huddleView.locator('[data-testid="openbio-huddle-caption"]')
       await expect(caption).toBeVisible()
       await expect(elenaTile).toHaveAttribute("data-speaking", "true", { timeout: 20_000 })
       await expect.poll(() => harness.speakRequests[0]?.agentId).toBe("director")
-      await expect(caption).toContainText("Welcome to Round 1 Kickoff Discovery")
-      await expect.poll(() => harness.speakRequests[0]?.text).toContain("Welcome to Round 1 Kickoff Discovery")
+      await expect(caption).toContainText("Hi, thanks so much for setting up this call")
+      await expect(caption).toContainText("We're looking forward to hearing a brief overview")
       await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
         timeout: 20_000,
       })
+      const captionTextStyle = await caption.locator(".openbio-huddle-caption-text").evaluate((element) => {
+        const style = getComputedStyle(element)
+        return { lineClamp: style.webkitLineClamp, overflow: style.overflow, text: element.textContent ?? "" }
+      })
+      expect(["none", "0", ""]).toContain(captionTextStyle.lineClamp)
+      expect(captionTextStyle.text).toContain("We're looking forward to hearing a brief overview")
+      expect(caption).not.toContainText("NEXT_SPEAKER")
 
       expect(harness.promptRequests).toHaveLength(1)
+      const openingPrompt = harness.promptRequests[0]!.text
       expect(harness.promptRequests[0]?.agent).toBe("director")
-      expect(harness.promptRequests[0]?.text).toContain("Meeting Chair")
-      expect(harness.promptRequests[0]?.text).toContain("Round 1 · Kickoff Discovery")
-      expect(harness.promptRequests[0]?.text).toContain("Sophie (sophie-reg)")
-      expect(harness.promptRequests[0]?.text).toContain("NEXT_SPEAKER:")
+      expect(openingPrompt).toContain("You are Elena (director)")
+      expect(openingPrompt).toContain("Meeting Chair")
+      expect(openingPrompt).toContain("Meeting topic: IND-enabling studies PEG IGF-1 in DMD")
+      expect(openingPrompt).toContain("Confirm regulatory path, clinical endpoint plan, and CMC expectations.")
+      expect(openingPrompt).toContain("invite the user to share a brief overview")
+      expect(openingPrompt).toContain("NEXT_SPEAKER:")
+      expect(openingPrompt).not.toContain("Round 1")
+      expect(openingPrompt).not.toContain("qualifying question")
 
-      // The live caption strips Chair control lines.
-      await expect(caption).not.toContainText("NEXT_SPEAKER")
-
-      // Answer Elena: she reacts, logs FACT/OPEN into the Discovery Brief, and routes to exactly ONE specialist.
-      await huddleView
-        .locator('[data-testid="openbio-huddle-input"]')
-        .fill("We have a Phase 1/2 asset and want a US pre-IND briefing.")
+      // User intro -> Elena routes to exactly one specialist.
+      const input = huddleView.locator('[data-testid="openbio-huddle-input"]')
+      await input.fill("We're developing a PEG IGF-1 asset for DMD and need IND-enabling studies for a first-in-human program.")
       await huddleView.locator('[data-testid="openbio-huddle-send-btn"]').click()
-
+      const sophieTile = huddleView.locator('[data-testid="openbio-huddle-tile"][data-agent-id="sophie-reg"]')
       await expect(sophieTile).toHaveAttribute("data-speaking", "true", { timeout: 30_000 })
-      await expect(caption).toContainText(
-        "Quick qualifying question: have you had any prior FDA interaction",
-      )
+      await expect(caption).toContainText("Have you had any earlier FDA interaction on this asset")
       const facts = huddleView.locator('[data-testid="openbio-huddle-facts"]')
-      await expect(facts).toContainText("Asset is Phase 1/2")
-      await expect(facts).toContainText("Goal is a US pre-IND briefing")
+      await expect(facts).toContainText("Asset is PEG IGF-1 for DMD")
+      await expect(facts).toContainText("Goal is IND-enabling studies")
       await expect(huddleView.locator('[data-testid="openbio-huddle-unknowns"]')).toContainText(
         "Which clinical endpoint anchors the package?",
       )
       await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
         timeout: 20_000,
       })
-
       expect(harness.promptRequests.map((item) => item.agent)).toEqual([
         "director",
         "director",
         "sophie-reg",
       ])
-      const chairRouting = harness.promptRequests[1]!.text
-      expect(chairRouting).toContain("Latest answer from the user: We have a Phase 1/2 asset")
-      expect(chairRouting).toContain("FACT: <concise confirmed fact/decision>")
-      expect(chairRouting).toContain("NEXT_SPEAKER: <single_id>")
+      const directorSpeaksAfterBeatOne = harness.speakRequests.filter(
+        (item) => item.agentId === "director",
+      ).length
       const specialistPrompt = harness.promptRequests[2]!.text
-      expect(specialistPrompt).toContain("ask 1 razor-sharp, high-leverage qualifying question")
-      expect(specialistPrompt).toContain("1–2 crisp, natural spoken sentences")
-      expect(specialistPrompt).toContain("max ~45 words")
-      expect(specialistPrompt).toContain("Elena's lead-in")
-      expect(specialistPrompt).toContain("Asset is Phase 1/2")
+      expect(specialistPrompt).toContain("at most ONE single, clear, conversational follow-up question")
+      expect(specialistPrompt).toContain("1–2 short, natural spoken sentences")
+      expect(specialistPrompt).toContain("Directly respond to what the user just said or asked")
+      expect(specialistPrompt).toContain("IND-enabling studies PEG IGF-1 in DMD")
+      expect(specialistPrompt).not.toContain("qualifying question")
+
+      // Natural user ↔ specialist back-and-forth: Elena stays silent with KEEP_SILENT.
+      await input.fill("We had a Type C meeting last year and are considering an overall survival endpoint.")
+      await huddleView.locator('[data-testid="openbio-huddle-send-btn"]').click()
+      await expect(caption).toContainText("should we pre-specify a sensitivity analysis")
+      await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
+        timeout: 30_000,
+      })
+      expect(harness.promptRequests.map((item) => item.agent)).toEqual([
+        "director",
+        "director",
+        "sophie-reg",
+        "director",
+        "sophie-reg",
+      ])
+      const transcript = huddleView.locator('[data-testid="openbio-huddle-transcript"]')
+      const specialistEntries = transcript.locator(
+        '[data-testid="openbio-huddle-transcript-entry"][data-role="specialist"]',
+      )
+      await expect(specialistEntries).toHaveCount(4)
+      await expect(
+        transcript.locator(
+          '[data-testid="openbio-huddle-transcript-entry"][data-role="specialist"][data-agent-id="director"]',
+        ),
+      ).toHaveCount(2)
+      await expect(transcript).not.toContainText("KEEP_SILENT")
+      await expect(transcript).not.toContainText("NEXT_SPEAKER")
+      expect(
+        harness.speakRequests.filter((item) => item.agentId === "director").length,
+      ).toBe(directorSpeaksAfterBeatOne)
+      await expect(facts).toContainText("Prior FDA Type C meeting completed")
       expect(harness.promptRequests.some((item) => item.agent === "jenny-md")).toBe(false)
       expect(harness.promptRequests.some((item) => item.agent === "bob-biostats")).toBe(false)
-      expect(harness.speakRequests.map((item) => item.agentId)).toContain("director")
-      expect(harness.speakRequests.map((item) => item.agentId)).toContain("sophie-reg")
+      expect(harness.promptRequests.some((item) => item.agent === "marcus-cmc")).toBe(false)
 
-      // Second answer triggers Elena's proactive wrap-up check-in and highlights the Wrap Up button.
-      await huddleView
-        .locator('[data-testid="openbio-huddle-input"]')
-        .fill("Use overall survival as the primary endpoint.")
+      // Wrap-up check-in highlights Wrap Up & Build Draft Plan.
+      await input.fill("That covers everything for now — go ahead and wrap it up.")
       await huddleView.locator('[data-testid="openbio-huddle-send-btn"]').click()
       const wrapUpButton = huddleView.locator('[data-testid="openbio-huddle-wrapup-btn"]')
       await expect(wrapUpButton).toHaveAttribute("data-ready", "true", { timeout: 30_000 })
       await expect(wrapUpButton).toHaveClass(/openbio-huddle-wrapup-btn-ready/)
-      await expect(caption).toContainText("good stopping point for this round")
-      await expect(facts).toContainText("Primary endpoint is overall survival")
-      expect(harness.promptRequests.map((item) => item.agent)).toEqual([
-        "director",
-        "director",
-        "sophie-reg",
-        "director",
-      ])
-
-      // Wrap up builds the Scoped Draft Plan + action items and shows the prominent Send Full Plan button.
+      await expect(caption).toContainText("covered a lot of solid ground for a first draft")
       await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
         timeout: 20_000,
       })
+
       await wrapUpButton.click()
-      const plan = huddleView.locator('[data-testid="openbio-huddle-plan"]')
-      await expect(plan).toBeVisible({ timeout: 30_000 })
-      await expect(plan).toContainText("Scoped Draft Plan (for Agent Mode)")
-      await expect(plan).toContainText("Follow-Up Review Call Agenda")
+      const planEditor = huddleView.locator('[data-testid="openbio-meeting-plan-editor"]')
+      await expect(planEditor).toBeVisible({ timeout: 30_000 })
+      await expect(planEditor).toHaveValue(/Meeting Summary & Confirmed Facts/)
+      await expect(planEditor).toHaveValue(/Proposed Action Plan \(for Agent Mode\)/)
+      await expect(planEditor).toHaveValue(/Suggested Next Call Checkpoints/)
+      await expect(planEditor).toHaveValue(/Draft endpoint estimand/)
       const actionItem = huddleView.locator(
         '[data-testid="openbio-huddle-action-item"][data-agent-id="bob-biostats"]',
       )
       await expect(actionItem).toContainText("Draft endpoint estimand")
-      await expect(actionItem).toContainText("High")
       const sendPlanButton = huddleView.locator('[data-testid="openbio-huddle-send-plan-btn"]')
-      await expect(sendPlanButton).toBeVisible()
-      expect(harness.promptRequests.at(-1)?.agent).toBe("director")
-      expect(harness.promptRequests.at(-1)?.text).toContain("Scoped Draft Plan (for Agent Mode)")
-      expect(harness.promptRequests.at(-1)?.text).toContain("Follow-Up Review Call Agenda")
+      await expect(sendPlanButton).toContainText("Approve & Send to Agent →")
+      expect(harness.promptRequests.at(-1)?.text).toContain("Proposed Action Plan (for Agent Mode)")
+      expect(harness.promptRequests.at(-1)?.text).toContain("Suggested Next Call Checkpoints")
 
-      // Export Minutes includes the round, facts, unknowns, scoped plan, action items, and follow-up agenda.
+      // The user edits the written action plan before approving.
+      const editedMarker = "EDITED_PLAN_MARKER prioritizing the clinical endpoint memo"
+      const editedPlan = [
+        "## Meeting Summary & Confirmed Facts",
+        "- PEG IGF-1 for DMD with a prior Type C meeting.",
+        "",
+        "## Proposed Action Plan (for Agent Mode)",
+        `1. ${editedMarker}.`,
+        "2. Confirm the Module 3 stability summary.",
+        "",
+        "## Specialist Action Items",
+        "- **[bob-biostats | High]** Draft endpoint estimand — Pre-specify the overall survival analysis.",
+        "",
+        "## Suggested Next Call Checkpoints",
+        "- Review the edited action plan with the clinical team.",
+      ].join("\n")
+      await planEditor.fill(editedPlan)
+      await expect(planEditor).toHaveValue(new RegExp(editedMarker))
+
+      // Export Minutes reflects the Meeting Topic title and the user's edited plan text.
       const exportButton = huddleView.locator('[data-testid="openbio-huddle-export-btn"]')
       const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()])
-      expect(download.suggestedFilename()).toBe("openbio-team-huddle-strategy.md")
+      expect(download.suggestedFilename()).toBe("openbio-team-meeting-strategy.md")
       const downloadPath = await download.path()
       expect(downloadPath).toBeTruthy()
       const minutes = readFileSync(downloadPath!, "utf8")
-      expect(minutes).toContain("- **Call Round:** Round 1 · Kickoff Discovery")
-      expect(minutes).toContain("## Uncovered Facts / Decisions")
-      expect(minutes).toContain("- Asset is Phase 1/2")
+      expect(minutes).toContain("# Team Meeting Minutes — IND-enabling studies PEG IGF-1 in DMD")
+      expect(minutes).toContain("- **Meeting Topic:** IND-enabling studies PEG IGF-1 in DMD")
+      expect(minutes).toContain("- **Brief Agenda / Overview:** Confirm regulatory path, clinical endpoint plan, and CMC expectations.")
+      expect(minutes).toContain("## Meeting Summary & Confirmed Facts")
+      expect(minutes).toContain("- Asset is PEG IGF-1 for DMD")
       expect(minutes).toContain("## Open Unknowns")
       expect(minutes).toContain("- Which clinical endpoint anchors the package?")
-      expect(minutes).toContain("## Scoped Draft Plan")
-      expect(minutes).toContain("1. Draft the clinical overview")
+      expect(minutes).toContain("## Proposed Action Plan (for Agent Mode)")
+      expect(minutes).toContain(editedMarker)
       expect(minutes).toContain("## Specialist Action Items")
       expect(minutes).toContain("Draft endpoint estimand")
-      expect(minutes).toContain("## Follow-Up Review Call Agenda")
-      expect(minutes).toContain("- Review the endpoint estimand and sensitivity plan.")
+      expect(minutes).toContain("## Suggested Next Call Checkpoints")
+      expect(minutes).toContain("- Review the edited action plan with the clinical team.")
+      expect(minutes).toContain("## Proposed Action Plan (for Agent Mode)")
+      expect(minutes.split("## Proposed Action Plan (for Agent Mode)")[1]).not.toContain(uneditedMarker)
+      expect(minutes).not.toContain("Team Huddle")
 
-      // Send Full Plan to Agent uses the safe Plan→Agent handoff.
+      // Approve & Send to Agent hands off the edited text, not the raw model output.
       await sendPlanButton.click()
       await expect(huddleView).toBeHidden()
       await expect.poll(() => new URL(page.url()).pathname).toContain(`/session/${agentSessionID}`)
@@ -317,154 +386,12 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
         .locator('[data-component="openbio-composer"]')
         .locator('[data-component="prompt-input"][contenteditable="true"]')
       await expect(editor).toContainText("Execute the following plan from Plan mode:")
-      await expect(editor).toContainText("Scoped Draft Plan (for Agent Mode)")
-      await expect(editor).toContainText("Follow-Up Review Call Agenda")
-      expect(harness.promptRequests).toHaveLength(5)
+      await expect(editor).toContainText(editedMarker)
+      await expect(editor).not.toContainText(uneditedMarker)
+      expect(harness.promptRequests).toHaveLength(7)
       expect(
         harness.createdSessions.some((item) => item.id === agentSessionID && item.body.agent === "build"),
       ).toBe(true)
-      expect(harness.externalRequests).toEqual([])
-    } finally {
-      harness.cleanup()
-    }
-  })
-
-  test("supports Follow-up Review Call in Mock FDA Pre-IND mode with auto-opening Chair handoff to one specialist and gap wrap-up", async ({
-    page,
-  }) => {
-    test.setTimeout(240_000)
-    const followupOpening = [
-      "Welcome to this Follow-up Review Call — I'm Elena, chairing with Sophie, Jenny, Bob, and Marcus. We'll inspect your current draft and focus on the open gaps and comments; Sophie, please start us off.",
-      "NEXT_SPEAKER: sophie-reg",
-    ].join("\n")
-    const followupWrapReply = [
-      "Thanks — we have enough to scope the next revision, and the panel will regroup on the updated Module 3 gaps.",
-      "",
-      "## Confirmed Project Brief & Decisions",
-      "- Updated Module 3 is the priority for this revision.",
-      "",
-      "## Scoped Draft Plan (for Agent Mode)",
-      "1. Revise the Module 3 stability summary and release specifications.",
-      "",
-      "## Specialist Action Items",
-      "- **[marcus-cmc | High]** Update Module 3 stability — Add the revised stability summary.",
-      "",
-      "## Follow-Up Review Call Agenda",
-      "- Review the revised Module 3 stability summary with the panel.",
-    ].join("\n")
-    const harness = await setupHuddleHarness(page, {
-      replyFor: ({ agent, text }) => {
-        if (agent === "director") {
-          if (text.includes("opening this")) return followupOpening
-          if (text.includes("Scoped Draft Plan (for Agent Mode)")) return followupWrapReply
-          if (text.includes("Latest answer from the user:")) {
-            return [
-              "Got it — we'll focus the next revision on the updated Module 3.",
-              "FACT: Updated Module 3 is the priority",
-              "NEXT_SPEAKER: none",
-              "READY_FOR_WRAPUP: true",
-            ].join("\n")
-          }
-          return "Let's keep going.\nNEXT_SPEAKER: none"
-        }
-        if (agent === "sophie-reg") {
-          return "Which specific Module 3 comments changed since the last draft that we should address first?"
-        }
-        return "No other specialist should be called on this beat."
-      },
-    })
-    try {
-      await page.goto("/")
-      await expectAppVisible(page.locator('[data-component="openbio-composer"]'))
-      await page.locator('[data-testid="openbio-home-huddle-btn"]').click()
-
-      const huddleView = page.locator('[data-testid="openbio-huddle-view"]')
-      await expect(huddleView).toBeVisible()
-      const roundSelect = huddleView.locator('[data-testid="openbio-huddle-round-select"]')
-      await expect(roundSelect.locator("option")).toHaveCount(2)
-      await roundSelect.selectOption("followup")
-      await expect(roundSelect).toHaveValue("followup")
-      await huddleView.locator('[data-testid="openbio-huddle-mode-select"]').selectOption("mock-fda-pre-ind")
-      await expect(roundSelect).toHaveValue("followup")
-      await expect(huddleView.locator('[data-testid="openbio-huddle-roster-count"]')).toHaveText("4 selected")
-      const wrapUp = huddleView.locator('[data-testid="openbio-huddle-wrapup-toggle"]')
-      await expect(wrapUp).toBeChecked()
-      await expect(wrapUp).toBeDisabled()
-
-      await huddleView
-        .locator('[data-testid="openbio-huddle-topic-input"]')
-        .fill("Phase 1/2 PIND Strategy Review")
-      await huddleView.locator('[data-testid="openbio-huddle-start-btn"]').click()
-
-      await expect(huddleView.locator('[data-testid="openbio-huddle-mode-badge"]')).toContainText(
-        "Mock FDA Pre-IND Rehearsal · Read-only",
-      )
-      await expect(huddleView.locator('[data-testid="openbio-huddle-tile"]')).toHaveCount(5)
-      await expect(huddleView.locator('[data-testid="openbio-huddle-run-challenge-btn"]')).toHaveCount(0)
-      const elenaTile = huddleView.locator('[data-testid="openbio-huddle-tile"][data-agent-id="director"]')
-      await expect(elenaTile).toContainText("Meeting Chair")
-      await expect(elenaTile).toHaveAttribute("data-speaking", "true", { timeout: 20_000 })
-      await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
-        timeout: 30_000,
-      })
-
-      // Opening handoff called exactly one specialist (Sophie), not the full panel.
-      expect(harness.promptRequests.map((item) => item.agent)).toEqual(["director", "sophie-reg"])
-      const openingPrompt = harness.promptRequests[0]!.text
-      expect(openingPrompt).toContain("Follow-up Review Call")
-      expect(openingPrompt).toContain("Mock FDA Pre-IND Meeting Rehearsal")
-      expect(openingPrompt).toContain("existing workspace drafts")
-      const sophiePrompt = harness.promptRequests[1]!.text
-      expect(sophiePrompt).toContain("Follow-up Review Call")
-      expect(sophiePrompt).toContain("changes since the last draft")
-      expect(sophiePrompt).toContain("do not re-ask basic project questions")
-      const caption = huddleView.locator('[data-testid="openbio-huddle-caption"]')
-      await expect(caption).toContainText("Which specific Module 3 comments changed")
-      const transcript = huddleView.locator('[data-testid="openbio-huddle-transcript"]')
-      await expect(transcript.locator('[data-testid="openbio-huddle-transcript-entry"]')).toHaveCount(2)
-      await expect(transcript).not.toContainText("NEXT_SPEAKER")
-
-      await huddleView
-        .locator('[data-testid="openbio-huddle-input"]')
-        .fill("We updated the Module 3 stability summary and release specs.")
-      await huddleView.locator('[data-testid="openbio-huddle-send-btn"]').click()
-      const wrapUpButton = huddleView.locator('[data-testid="openbio-huddle-wrapup-btn"]')
-      await expect(wrapUpButton).toHaveAttribute("data-ready", "true", { timeout: 30_000 })
-      await expect(huddleView.locator('[data-testid="openbio-huddle-facts"]')).toContainText(
-        "Updated Module 3 is the priority",
-      )
-      await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
-        timeout: 20_000,
-      })
-      expect(harness.promptRequests.map((item) => item.agent)).toEqual([
-        "director",
-        "sophie-reg",
-        "director",
-      ])
-
-      await wrapUpButton.click()
-      await expect(huddleView.locator('[data-testid="openbio-huddle-plan"]')).toBeVisible({
-        timeout: 30_000,
-      })
-      await expect(huddleView.locator('[data-testid="openbio-huddle-tab-actions"]')).toContainText(
-        "Gap List (1)",
-      )
-      const gap = huddleView.locator(
-        '[data-testid="openbio-huddle-action-item"][data-agent-id="marcus-cmc"]',
-      )
-      await expect(gap).toContainText("Update Module 3 stability")
-      await expect(gap).toContainText("High")
-
-      const exportButton = huddleView.locator('[data-testid="openbio-huddle-export-btn"]')
-      const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()])
-      expect(download.suggestedFilename()).toBe("openbio-team-huddle-mock-fda-pre-ind.md")
-      const downloadPath = await download.path()
-      expect(downloadPath).toBeTruthy()
-      const minutes = readFileSync(downloadPath!, "utf8")
-      expect(minutes).toContain("# Team Huddle Minutes — Mock FDA Pre-IND")
-      expect(minutes).toContain("- **Call Round:** Follow-up Review Call")
-      expect(minutes).toContain("## Prioritized Gap List")
-      expect(minutes).toContain("marcus-cmc")
       expect(harness.externalRequests).toEqual([])
     } finally {
       harness.cleanup()
@@ -477,15 +404,15 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
     test.setTimeout(240_000)
     const harness = await setupHuddleHarness(page, {
       handsFreeStub: true,
-      voiceTranscript: "What should we confirm for the Phase 1/2 PIND package?",
+      voiceTranscript: "What should we confirm for the PEG IGF-1 package?",
       transcribeDelayMs: 1500,
       replyFor: ({ agent, text }) => {
         if (agent === "director") {
           if (text.includes("opening this")) {
-            return "Welcome to this clinical huddle — I'm Elena, and I'm joined by Sophie and Jenny. What would you like to confirm for the package?\nNEXT_SPEAKER: none"
+            return "Hi, thanks for setting up the call — I'm Elena, joined by Sophie and Jenny. Tell us a little about what you'd like to cover today.\nNEXT_SPEAKER: none"
           }
-          if (text.includes("Latest answer from the user:")) {
-            return "Thanks — let's bring in the clinical lens.\nNEXT_SPEAKER: jenny-md"
+          if (text.includes("Latest message from the user:")) {
+            return "Thanks — let's bring in Jenny on the clinical question.\nNEXT_SPEAKER: jenny-md"
           }
           return "Let's keep going.\nNEXT_SPEAKER: none"
         }
@@ -502,11 +429,15 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
 
       const huddleView = page.locator('[data-testid="openbio-huddle-view"]')
       await expect(huddleView).toBeVisible()
-      await huddleView.locator('[data-testid="openbio-huddle-preset-clinical"]').click()
+      for (const agentId of ["bob-biostats", "marcus-cmc"]) {
+        await huddleView
+          .locator(`[data-testid="openbio-huddle-specialist-checkbox"][data-agent-id="${agentId}"]`)
+          .uncheck()
+      }
       await expect(huddleView.locator('[data-testid="openbio-huddle-roster-count"]')).toHaveText("2 selected")
       await huddleView
         .locator('[data-testid="openbio-huddle-topic-input"]')
-        .fill("Hands-Free PIND Review")
+        .fill("Hands-Free PEG Review")
       await huddleView.locator('[data-testid="openbio-huddle-start-btn"]').click()
       await expect(huddleView.locator('[data-testid="openbio-huddle-tile"]')).toHaveCount(3)
       await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
@@ -556,9 +487,7 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
       expect(harness.transcribeRequests[0]?.voiceHeader).toBe("1")
 
       const transcript = huddleView.locator('[data-testid="openbio-huddle-transcript"]')
-      await expect(transcript).toContainText(
-        "What should we confirm for the Phase 1/2 PIND package?",
-      )
+      await expect(transcript).toContainText("What should we confirm for the PEG IGF-1 package?")
       await expect(status).toHaveAttribute("data-state", "paused_for_ai", { timeout: 15_000 })
       await expect(status).toContainText("Team speaking (mic paused)")
 
@@ -608,7 +537,9 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
       await expect(handsFreeButton).toHaveAttribute("aria-pressed", "true")
       await expect(status).toHaveAttribute("data-state", "listening")
       const beforeLeave = await voiceState()
-      await huddleView.locator('[data-testid="openbio-huddle-leave-btn"]').click()
+      const leaveButton = huddleView.locator('[data-testid="openbio-huddle-leave-btn"]')
+      await expect(leaveButton).toContainText("Leave Meeting")
+      await leaveButton.click()
       await expect(huddleView).toBeHidden()
       await expect
         .poll(async () => (await voiceState()).tracksStopped)
@@ -623,24 +554,24 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
     }
   })
 
-  test("renders archived chair, specialist, and wrap-up Huddle prompts as compact pills instead of raw instructions", async ({
+  test("renders archived Team Meeting prompts as compact pills instead of raw instructions", async ({
     page,
   }) => {
     const archivedPrompt = [
       "[OpenBio Team Huddle]",
-      "Mode: mock-fda-pre-ind",
+      "Mode: strategy",
       "Round: kickoff",
       "Stage: chair-opening",
-      "Topic: Phase 1/2 PIND Strategy Review",
+      "Topic: IND-enabling studies PEG IGF-1 in DMD",
       "Speaker: Elena",
       "Agent: director",
       "WrapUp: false",
-      "Question: How should we position the Phase 1/2 PIND strategy?",
+      "Question: Can you walk us through the PEG IGF-1 program?",
       "[/OpenBio Team Huddle]",
       "",
-      "You are Elena (director) · Project Director, the Meeting Chair opening this Mock FDA Pre-IND Meeting Rehearsal.",
-      "Open the call out loud right now in 2–3 short spoken sentences.",
-      "Meeting topic: Phase 1/2 PIND Strategy Review",
+      "You are Elena (director) · Project Director, the Meeting Chair opening this Team Meeting.",
+      "Open the call warmly right now in 2–3 natural spoken sentences.",
+      "Meeting topic: IND-enabling studies PEG IGF-1 in DMD",
     ].join("\n")
     const messages = [
       {
@@ -680,7 +611,7 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
             sessionID: planSessionID,
             messageID: "msg_archived_huddle_assistant",
             type: "text",
-            text: "Welcome to the call — what is the asset stage and main goal?",
+            text: "Thanks for setting up the call — tell us a little about the program.",
           },
         ],
       },
@@ -691,7 +622,7 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
           id: planSessionID,
           projectID,
           directory: "",
-          title: "Archived Team Huddle",
+          title: "Archived Team Meeting",
           agent: "plan",
           time: { created: Date.now() - 10_000, updated: Date.now() - 1_000 },
         },
@@ -705,10 +636,10 @@ test.describe("OpenBio Stage 4 Team Huddle iterative discovery call", () => {
       const bubble = page.locator("[data-openbio-huddle-message]")
       await expect(bubble).toBeVisible()
       await expect(bubble.locator('[data-testid="openbio-huddle-archived-pill"]')).toContainText(
-        "Team Huddle · Mock FDA Pre-IND · Phase 1/2 PIND Strategy Review",
+        "Team Meeting · IND-enabling studies PEG IGF-1 in DMD",
       )
       await expect(bubble.locator('[data-testid="openbio-huddle-archived-focus"]')).toHaveText(
-        "How should we position the Phase 1/2 PIND strategy?",
+        "Can you walk us through the PEG IGF-1 program?",
       )
       await expect(bubble).toContainText("To Elena")
       await expect(bubble).not.toContainText("You are Elena")
@@ -734,7 +665,7 @@ type HuddleHarnessOptions = {
 }
 
 async function setupHuddleHarness(page: Page, options: HuddleHarnessOptions = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "openbio-vt4-4-e2e-"))
+  const directory = mkdtempSync(join(tmpdir(), "openbio-vt4-5-e2e-"))
   const sessions: Array<{ id: string } & Record<string, unknown>> = (options.initialSessions ?? []).map(
     (session) => ({
       ...session,
@@ -802,7 +733,7 @@ async function setupHuddleHarness(page: Page, options: HuddleHarnessOptions = {}
     directory,
     project: {
       id: projectID,
-      name: "OpenBio Huddle E2E",
+      name: "OpenBio Meeting E2E",
       worktree: directory,
       vcs: "git",
       sandboxes: [],
@@ -848,7 +779,7 @@ async function setupHuddleHarness(page: Page, options: HuddleHarnessOptions = {}
         id,
         projectID,
         directory,
-        title: agent === "plan" ? "Team Huddle Plan" : "Team Huddle Agent",
+        title: agent === "plan" ? "Team Meeting Plan" : "Team Meeting Agent",
         agent,
         model,
         time: { created: Date.now() - 10_000, updated: Date.now() - 1_000 },
@@ -869,7 +800,7 @@ async function setupHuddleHarness(page: Page, options: HuddleHarnessOptions = {}
       const reply =
         options.replyFor?.({ agent, text, index }) ??
         options.replies?.[agent] ??
-        `${agent} replies to the huddle.`
+        `${agent} replies to the meeting.`
       const parentID = body.messageID ?? `msg_vt_huddle_user_${replyCounter + 1}`
       pushReply(sessionID, agent, parentID, reply)
       return noContent(route)

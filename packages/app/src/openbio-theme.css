@@ -3638,7 +3638,7 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid #dce4e8;
   border-radius: 14px;
   background: #ffffff;
@@ -4656,10 +4656,13 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
 
 .openbio-huddle-caption {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   flex: none;
   min-height: 40px;
+  max-height: 138px;
+  overflow-y: auto;
   margin-top: 10px;
   border: 1px solid #dce4e8;
   border-radius: 10px;
@@ -4685,10 +4688,12 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
 }
 
 .openbio-huddle-caption-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  display: block;
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .openbio-huddle-wrapup-btn {
@@ -4808,5 +4813,102 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   .openbio-huddle-caption,
   .openbio-huddle-wrapup-btn {
     transition: none !important;
+  }
+}
+
+
+/* VT4.5 Zoom-style setup, layout fixes, and editable written plan */
+.openbio-huddle-grid[data-count="5"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.openbio-huddle-grid[data-count="5"] .openbio-huddle-stage {
+  min-height: 112px;
+}
+
+.openbio-huddle-grid[data-count="5"] .openbio-huddle-portrait-wrap {
+  width: min(54%, 136px);
+}
+
+.openbio-huddle-grid[data-count="5"] .openbio-huddle-tile-meta {
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.openbio-huddle-grid[data-count="5"] .openbio-huddle-tile-name {
+  font-size: 14px;
+}
+
+.openbio-huddle-grid[data-count="5"] .openbio-huddle-tile-controls {
+  gap: 4px;
+}
+
+.openbio-huddle-tile-meta,
+.openbio-huddle-tile-controls,
+.openbio-huddle-status-pill,
+.openbio-huddle-replay-btn {
+  overflow: visible;
+}
+
+.openbio-huddle-agenda-input {
+  display: block;
+  width: 100%;
+  min-height: 78px;
+  margin-top: 7px;
+  resize: vertical;
+  border: 1px solid #cfd8dd;
+  border-radius: 9px;
+  background: #ffffff;
+  padding: 9px 10px;
+  color: #16242b;
+  font-family: var(--openbio-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+}
+
+.openbio-huddle-agenda-input:focus {
+  border-color: #c9a75a;
+  box-shadow: 0 0 0 3px rgba(201, 167, 90, 0.16);
+}
+
+.openbio-huddle-brief {
+  max-height: 56%;
+}
+
+.openbio-huddle-plan-editor {
+  display: block;
+  width: 100%;
+  min-height: 220px;
+  max-height: 440px;
+  resize: vertical;
+  border: 1px solid #cfd8dd;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 9px 10px;
+  color: #1a2f39;
+  font-family: var(--openbio-sans);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.openbio-huddle-plan-editor:focus {
+  border-color: #c9a75a;
+  box-shadow: 0 0 0 3px rgba(201, 167, 90, 0.16);
+}
+
+@media (max-width: 980px) {
+  .openbio-huddle-grid[data-count="5"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .openbio-huddle-grid[data-count="5"] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

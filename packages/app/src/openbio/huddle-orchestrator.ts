@@ -62,7 +62,7 @@ export function huddleModeExportName(mode: HuddleMode) {
   if (mode === "mock-fda-pre-ind") return "Mock FDA Pre-IND"
   if (mode === "mock-fda-type-c") return "Mock FDA Type C"
   if (mode === "mock-ema-sa") return "Mock EMA Scientific Advice"
-  return "Strategy Huddle"
+  return "Team Meeting"
 }
 
 function singleLine(value: string, fallback = "") {
@@ -83,7 +83,7 @@ export function formatHuddlePromptEnvelope(
   body: string,
 ) {
   if (body.trimStart().startsWith(HUDDLE_PROMPT_MARKER)) return body
-  const topic = singleLine(input.topic, "Team Huddle")
+  const topic = singleLine(input.topic, "Team Meeting")
   const question = singleLine(input.question, topic)
   const roundType = input.roundType ?? "kickoff"
   const stage =
@@ -139,7 +139,7 @@ function parseLegacyHuddlePromptMessage(rawText: string): ParsedHuddlePromptMess
   const agentId = speakerMatch && isVirtualTeamId(speakerMatch[2]) ? speakerMatch[2] : undefined
   const member = agentId ? getVirtualTeamMember(agentId) : undefined
   const speakerName = singleLine(speakerMatch?.[1] ?? member?.name ?? "Specialist", "Specialist")
-  const topic = singleLine(rawText.match(/^Meeting topic:\s*(.+)$/m)?.[1] ?? "", "Team Huddle")
+  const topic = singleLine(rawText.match(/^Meeting topic:\s*(.+)$/m)?.[1] ?? "", "Team Meeting")
   const question = singleLine(rawText.match(/^Current question from the user:\s*(.+)$/m)?.[1] ?? "", topic)
   const isWrapUp = /closing this/i.test(rawText) || agentId === "director"
   return {
@@ -186,7 +186,7 @@ export function parseHuddlePromptMessage(rawText: string): ParsedHuddlePromptMes
       : (inferLegacyHuddleMode(header) ?? "strategy")
   const roundRaw = field("Round")
   const roundType: HuddleRoundType = roundRaw === "followup" ? "followup" : "kickoff"
-  const topic = singleLine(field("Topic") ?? "", "Team Huddle")
+  const topic = singleLine(field("Topic") ?? "", "Team Meeting")
   const agentRaw = field("Agent")
   const agentId = agentRaw && isVirtualTeamId(agentRaw) ? agentRaw : undefined
   const speakerName = singleLine(
@@ -229,7 +229,7 @@ export function mockAgencyMeetingName(mode: HuddleMode) {
   if (mode === "mock-fda-pre-ind") return "Mock FDA Pre-IND Meeting Rehearsal"
   if (mode === "mock-fda-type-c") return "Mock FDA Type C Meeting Rehearsal"
   if (mode === "mock-ema-sa") return "Mock EMA Scientific Advice Rehearsal"
-  return "Strategy Huddle"
+  return "Team Meeting"
 }
 
 export function mockAgencyMeetingFocus(mode: HuddleMode) {
@@ -258,7 +258,7 @@ function priorTurnLines(priorTurns: readonly HuddleTranscriptEntry[] | undefined
   if (!priorTurns || priorTurns.length === 0) return []
   const turns = priorTurns.filter((turn) => turn.text.trim().length > 0)
   if (turns.length === 0) return []
-  const lines = ["Prior huddle turns (build on these without repeating them):"]
+  const lines = ["Prior meeting turns (build on these without repeating them):"]
   for (const turn of turns) {
     const label =
       turn.role === "specialist" && turn.agentId
@@ -270,7 +270,7 @@ function priorTurnLines(priorTurns: readonly HuddleTranscriptEntry[] | undefined
 }
 
 export function buildHuddleTurnPrompt(input: BuildHuddleTurnPromptInput): string {
-  const topic = input.topic.trim() || "Team Huddle"
+  const topic = input.topic.trim() || "Team Meeting"
   const userMessage = input.userMessage.trim()
   const wrapUp = input.isWrapUp === true || input.specialist.id === "director"
   const mode = input.mode ?? "strategy"
@@ -376,6 +376,7 @@ export function buildHuddleTurnPrompt(input: BuildHuddleTurnPromptInput): string
 export type ChairDirective = {
   text: string
   nextSpeaker: VirtualTeamId | null
+  keepSilent: boolean
   facts: string[]
   openQuestions: string[]
   readyForWrapup: boolean
@@ -385,38 +386,43 @@ export type BuildChairOpeningPromptInput = {
   mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   specialists: readonly HuddleSpecialistInput[]
 }
 
 export function buildChairOpeningPrompt(input: BuildChairOpeningPromptInput): string {
   const mode = input.mode ?? "strategy"
   const roundType = input.roundType ?? "kickoff"
-  const topic = input.topic.trim() || "Team Huddle"
+  const topic = input.topic.trim() || "Team Meeting"
+  const agenda = (input.agenda ?? "").trim()
   const specialists = resolveSpecialists(input.specialists)
   const validSpeakers = specialists.map((member) => member.id)
-  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Strategy Huddle"
-  const roundGoal =
-    roundType === "followup"
-      ? "Silently inspect existing workspace drafts and files in read-only Plan mode if they are present, and frame this Follow-up Review Call around reviewing the current draft, open gaps, and the user's comments or revisions for the next iteration. Do not re-ask basics already answered by the existing draft."
-      : "Frame Round 1 · Kickoff Discovery around gathering what we need for a solid v1 First Draft: the core goal, asset and stage, existing data, key constraints, and critical assumptions."
+  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Team Meeting"
   const director = getVirtualTeamMember("director")
   const speakerName = director?.name ?? "Elena"
   const lines: string[] = [
     `You are ${speakerName} (director) · ${director?.title ?? "Project Director"}, the Meeting Chair opening this ${meeting}.`,
     "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
-    `Call round: ${huddleRoundLabel(roundType)}.`,
     `Meeting topic: ${topic}`,
-    `Specialists joining the call: ${specialistNameList(specialists) || "none"}.`,
-    roundGoal,
-    isMockAgencyMode(mode)
-      ? `Agency focus: ${mockAgencyMeetingFocus(mode)}.`
-      : "Keep the tone like a lightweight, senior advisory or CRO discovery call.",
-    "Open the call out loud right now in 2–3 short spoken sentences with zero preamble boilerplate.",
-    `Name the specialists joining the call, state this round's scoped goal, and then either ask 1 crisp opening discovery question directly to the user OR pass the mic to exactly 1 specialist to ask the first qualifying question.`,
-    `When passing the mic, append one final control line exactly like: NEXT_SPEAKER: <single_id>. Use only one ID from [${validSpeakers.join(", ") || "none"}], or NEXT_SPEAKER: none when you ask the user directly.`,
-    "Never call more than one specialist at a time, never give a lecture, and never dump a full plan during the call.",
-    "Stop cleanly after your opening question or after passing the mic so the floor returns to the user.",
   ]
+  if (agenda) lines.push(`Optional call agenda / overview from the user: ${agenda}`)
+  else lines.push("The user did not write an agenda — keep the opening light so they can explain in their own words.")
+  lines.push(
+    `Team members joining the call: ${specialistNameList(specialists) || "none"}.`,
+    isMockAgencyMode(mode) ? `Agency focus: ${mockAgencyMeetingFocus(mode)}.` : "Keep the tone like a warm, real advisory or CRO call.",
+  )
+  if (roundType === "followup") {
+    lines.push(
+      "If existing drafts are present, silently inspect them in read-only Plan mode and keep the conversation focused on changes, open gaps, and comments since the last draft without re-asking basics.",
+    )
+  }
+  lines.push(
+    "Open the call warmly right now in 2–3 natural spoken sentences, like a real CRO program director. Welcome the user and thank them for setting up the call, name the people on the call (for example, \"I have Sophie, Jenny, Bob, and Marcus here with me today\"), connect briefly to the meeting topic or agenda, and invite the user to share a brief overview of what they are working on and hoping to achieve.",
+    "Do not ask a technical checklist upfront and never stack multiple questions into one turn.",
+    "Speak like a real person. Never say internal process labels, round names, scoring jargon, or scripted interview phrasing, and never announce a numbered agenda step.",
+    `Usually ask the user directly and finish with one trailing line: NEXT_SPEAKER: none. Only hand the floor to one specialist right away when it feels truly natural, using exactly one line NEXT_SPEAKER: <single_id> from [${validSpeakers.join(", ") || "none"}]. Never call more than one specialist at a time, never give a lecture, and never dump a full plan during the call.`,
+    "Stop cleanly after your opening question or after passing the floor so the user can respond.",
+  )
   return formatHuddlePromptEnvelope(
     {
       mode,
@@ -435,61 +441,77 @@ export type BuildChairRoutingPromptInput = {
   mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   specialists: readonly HuddleSpecialistInput[]
   userMessage: string
   priorTurns?: readonly HuddleTranscriptEntry[]
   discoveredFacts?: readonly string[]
   openQuestions?: readonly string[]
   beatCount?: number
+  activeSpecialistId?: VirtualTeamId | null
 }
 
 export function buildChairRoutingPrompt(input: BuildChairRoutingPromptInput): string {
   const mode = input.mode ?? "strategy"
   const roundType = input.roundType ?? "kickoff"
-  const topic = input.topic.trim() || "Team Huddle"
+  const topic = input.topic.trim() || "Team Meeting"
+  const agenda = (input.agenda ?? "").trim()
   const specialists = resolveSpecialists(input.specialists)
   const validSpeakers = specialists.map((member) => member.id)
-  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Strategy Huddle"
+  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Team Meeting"
   const userMessage = input.userMessage.trim()
   const facts = (input.discoveredFacts ?? []).filter((fact) => fact.trim())
   const openQuestions = (input.openQuestions ?? []).filter((question) => question.trim())
   const beatCount = input.beatCount ?? 0
+  const activeSpecialist = input.activeSpecialistId ? getVirtualTeamMember(input.activeSpecialistId) : undefined
   const director = getVirtualTeamMember("director") ?? getVirtualTeamMember("sophie-reg")!
   const lines: string[] = [
-    `You are ${director.name} (director) · ${director.title}, the Meeting Chair routing this ${meeting} (${huddleRoundLabel(roundType)}).`,
+    `You are ${director.name} (director) · ${director.title}, the Meeting Chair guiding this ${meeting}.`,
     "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
     `Meeting topic: ${topic}`,
   ]
+  if (agenda) lines.push(`Optional call agenda / overview from the user: ${agenda}`)
   if (isMockAgencyMode(mode)) lines.push(`Agency focus: ${mockAgencyMeetingFocus(mode)}.`)
-  lines.push(`Active specialist roster: ${specialistNameList(specialists) || "none"}.`)
-  if (userMessage) lines.push(`Latest answer from the user: ${userMessage}`)
+  lines.push(`Active team members: ${specialistNameList(specialists) || "none"}.`)
+  if (activeSpecialist) {
+    lines.push(
+      `Specialist currently in conversation with the user: ${activeSpecialist.name} (${activeSpecialist.id}).`,
+    )
+  }
+  if (userMessage) lines.push(`Latest message from the user: ${userMessage}`)
   lines.push(...priorTurnLines(input.priorTurns))
   if (facts.length > 0) {
     lines.push("Already confirmed facts and decisions:")
     for (const fact of facts) lines.push(`- ${fact}`)
   }
   if (openQuestions.length > 0) {
-    lines.push("Known open questions:")
+    lines.push("Known open threads:")
     for (const question of openQuestions) lines.push(`- ${question}`)
   }
-  lines.push(`Discovery beat count so far: ${beatCount}.`)
+  lines.push(`Conversation turns so far: ${beatCount}.`)
   lines.push(
-    "React to the user's answer in 1 short spoken sentence (max ~25 words — never a lecture!), then choose what happens next.",
+    "Respond like a warm, sharp program director chairing a real CRO call. When you speak, keep it to 1 warm, natural spoken sentence (at most 2 early on, ~25 words or fewer) that acknowledges what just clicked and either invites the right next specialist or checks in on wrap-up. Never lecture and never speak internal process labels, round names, or scripted interview phrasing.",
   )
   lines.push(
-    "Extract newly confirmed truths or decisions as trailing control lines: `FACT: <concise confirmed fact/decision>` (one per line). Extract key remaining unknowns as `OPEN: <concise open question>` (one per line).",
+    "On the user's first brief overview, respond warmly and either ask one natural high-level follow-up yourself (`NEXT_SPEAKER: none`) or invite the most relevant first specialist to dig in.",
   )
   lines.push(
-    `Select strictly AT MOST ONE specialist to hold the floor next using a single trailing line: NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none. Prefer a specialist who has not yet had a chance to qualify their discipline, or whose domain is most impacted by what the user just said. Never list more than one ID. Valid IDs: [${validSpeakers.join(", ") || "none"}].`,
+    "Once a specialist is in a natural back-and-forth with the user, support that direct exchange: you may stay out of the way with a trailing line `KEEP_SILENT: true` (or `CHAIR_SPEAK: false`) so the current specialist answers directly or continues without you cutting in between every sentence. Still include `NEXT_SPEAKER: <single_id>` — usually the specialist who just spoke or should answer next — and never call more than one specialist at a time.",
   )
   lines.push(
-    "Once the key specialists have what they need for a scoped first draft — typically after 3–6 crisp beats, or sooner if the user signals they are ready — set `NEXT_SPEAKER: none` and `READY_FOR_WRAPUP: true`, and ask the user naturally: \"I think we have enough to put together a solid first draft for you to review — does this feel like a good stopping point for this round, or is there anything else you want us to factor in before we go draft it and schedule a follow-up review call?\"",
+    "Extract newly confirmed truths or decisions as trailing control lines: `FACT: <concise confirmed fact/decision>` (one per line). Extract key remaining threads as `OPEN: <concise open thread>` (one per line).",
   )
   lines.push(
-    "If not ready to wrap up and no specialist is needed next, use `NEXT_SPEAKER: none` and a brief natural follow-up so the user can keep going.",
+    `Choose strictly AT MOST ONE specialist to hold the floor next using a single trailing line: NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none. Prefer the specialist whose domain fits what the user just said or who has not had a chance to dig into their discipline yet. Valid IDs: [${validSpeakers.join(", ") || "none"}].`,
   )
   lines.push(
-    "Put all control lines (FACT, OPEN, NEXT_SPEAKER, READY_FOR_WRAPUP) on separate trailing lines after your spoken sentence — they are stripped before display and speech.",
+    "Once the core picture is clear for a practical first draft — typically after 4–7 natural turns, or sooner if the user signals they are ready — set `NEXT_SPEAKER: none` and `READY_FOR_WRAPUP: true`, and ask warmly: \"I think we've covered a lot of solid ground for a first draft — do you feel we've covered everything for now so we can put together the written actions for your review, or is there anything else you want to dig into first?\"",
+  )
+  lines.push(
+    "If not ready to wrap up and no specialist is needed next, use `NEXT_SPEAKER: none` and one brief natural follow-up so the user can keep going. Never stack multiple questions into one turn.",
+  )
+  lines.push(
+    "Put all control lines (FACT, OPEN, NEXT_SPEAKER, KEEP_SILENT, CHAIR_SPEAK, READY_FOR_WRAPUP) on separate trailing lines after your spoken sentence — they are stripped before display and speech.",
   )
   return formatHuddlePromptEnvelope(
     {
@@ -519,8 +541,9 @@ export function parseChairDirective(
   const openQuestions: string[] = []
   const speakers: VirtualTeamId[] = []
   let readyForWrapup = false
+  let keepSilent = false
   const directive =
-    /^\s*(?:[-*•]\s*)?\**\s*(NEXT_SPEAKER|FACT|OPEN|READY_FOR_WRAPUP)\s*:\s*\**\s*(.*?)\s*$/i
+    /^\s*(?:[-*•]\s*)?\**\s*(NEXT_SPEAKER|FACT|OPEN|READY_FOR_WRAPUP|KEEP_SILENT|CHAIR_SPEAK)\s*:\s*\**\s*(.*?)\s*$/i
   for (const line of (rawText ?? "").split(/\r?\n/)) {
     const match = line.match(directive)
     if (!match) {
@@ -541,6 +564,15 @@ export function parseChairDirective(
       if (/^(true|yes|1)$/i.test(value)) readyForWrapup = true
       continue
     }
+    if (key === "KEEP_SILENT") {
+      keepSilent = /^(true|yes|1)$/i.test(value)
+      continue
+    }
+    if (key === "CHAIR_SPEAK") {
+      if (/^(false|no|0)$/i.test(value)) keepSilent = true
+      if (/^(true|yes|1)$/i.test(value)) keepSilent = false
+      continue
+    }
     if (key === "NEXT_SPEAKER" && value && value.toLowerCase() !== "none") {
       for (const token of value.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)) {
         if (allowedIds.has(token as VirtualTeamId) && !speakers.includes(token as VirtualTeamId)) {
@@ -556,6 +588,7 @@ export function parseChairDirective(
       .replace(/\n{3,}/g, "\n\n")
       .trim(),
     nextSpeaker,
+    keepSilent,
     facts: mergeHuddleTextList([], facts),
     openQuestions: mergeHuddleTextList([], openQuestions),
     readyForWrapup,
@@ -566,6 +599,7 @@ export type BuildDiscoverySpecialistPromptInput = {
   mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   specialist: VirtualTeamMember
   userMessage: string
   chairLeadIn?: string
@@ -576,35 +610,40 @@ export type BuildDiscoverySpecialistPromptInput = {
 export function buildDiscoverySpecialistPrompt(input: BuildDiscoverySpecialistPromptInput): string {
   const mode = input.mode ?? "strategy"
   const roundType = input.roundType ?? "kickoff"
-  const topic = input.topic.trim() || "Team Huddle"
-  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Strategy Huddle"
+  const topic = input.topic.trim() || "Team Meeting"
+  const agenda = (input.agenda ?? "").trim()
+  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Team Meeting"
   const lens = mockAgencyDivisionLens(input.specialist)
   const userMessage = input.userMessage.trim()
   const facts = (input.discoveredFacts ?? []).filter((fact) => fact.trim())
   const lines: string[] = [
-    `You are ${input.specialist.name} (${input.specialist.id}) · ${input.specialist.title}, a senior peer specialist on this ${meeting} (${huddleRoundLabel(roundType)}).`,
+    `You are ${input.specialist.name} (${input.specialist.id}) · ${input.specialist.title}, a senior peer specialist on this ${meeting}.`,
     "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
     `Your discipline lens: ${lens}.`,
     `Meeting topic: ${topic}`,
   ]
+  if (agenda) lines.push(`Optional call agenda / overview from the user: ${agenda}`)
   if (isMockAgencyMode(mode)) lines.push(`Agency focus: ${mockAgencyMeetingFocus(mode)}.`)
-  if (userMessage) lines.push(`Latest user message / focus: ${userMessage}`)
+  if (userMessage) lines.push(`Latest message from the user: ${userMessage}`)
   if (input.chairLeadIn?.trim()) lines.push(`Elena's lead-in: ${input.chairLeadIn.trim()}`)
   lines.push(...priorTurnLines(input.priorTurns))
   if (facts.length > 0) {
     lines.push("Facts and decisions already uncovered:")
     for (const fact of facts) lines.push(`- ${fact}`)
   }
+  if (roundType === "followup") {
+    lines.push(
+      "If existing drafts are present, silently inspect them in read-only Plan mode and focus on changes, open gaps, and comments since the last draft without re-asking basics already answered.",
+    )
+  }
   lines.push(
-    roundType === "followup"
-      ? "Silently inspect existing drafts/files in the workspace in read-only Plan mode if present. Focus strictly on changes since the last draft, open gaps, and the user's comments or revisions — do not re-ask basic project questions already answered."
-      : "Act like an experienced CRO, CDMO, or regulatory peer qualifying the project. Be curious and peer-level — not a passive subordinate and not lecturing.",
+    "You are a warm, curious, knowledgeable senior peer — an experienced CRO, CDMO, or regulatory specialist. You are not an interrogator, not a subordinate, and not lecturing.",
   )
   lines.push(
-    "Speak in 1–2 crisp, natural spoken sentences (max ~45 words — super snappy). Your primary mission is to ask 1 razor-sharp, high-leverage qualifying question in your discipline so the upcoming first draft gets sharper (for example regulatory pathway or agency history, clinical endpoint or population, biostatistics power or design assumptions, CMC stage, formulation, or stability).",
+    "Speak in 1–2 short, natural spoken sentences total (max ~45 words). Directly respond to what the user just said or asked — if they asked you a question, answer it crisply and naturally — then ask at most ONE single, clear, conversational follow-up question to dig one layer deeper in your specialty. Never stack 2–3 questions into one turn and never use scripted labels or interview phrasing.",
   )
   lines.push(
-    "Only give a brief 1-sentence expert answer if the user directly asked you a question or if you spot an immediate critical red flag. Do NOT dump a full plan, bullet list, or multi-sentence essay during the call. Then stop cleanly so the floor returns straight to the user.",
+    "Do NOT dump a full plan, bullet list, or multi-sentence essay during the call. Then stop cleanly so the floor returns straight to the user for a natural back-and-forth.",
   )
   return formatHuddlePromptEnvelope(
     {
@@ -624,6 +663,7 @@ export type BuildWrapUpPlanPromptInput = {
   mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   specialists: readonly HuddleSpecialistInput[]
   priorTurns?: readonly HuddleTranscriptEntry[]
   discoveredFacts?: readonly string[]
@@ -633,9 +673,10 @@ export type BuildWrapUpPlanPromptInput = {
 export function buildWrapUpPlanPrompt(input: BuildWrapUpPlanPromptInput): string {
   const mode = input.mode ?? "strategy"
   const roundType = input.roundType ?? "kickoff"
-  const topic = input.topic.trim() || "Team Huddle"
+  const topic = input.topic.trim() || "Team Meeting"
+  const agenda = (input.agenda ?? "").trim()
   const specialists = resolveSpecialists(input.specialists)
-  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Strategy Huddle"
+  const meeting = isMockAgencyMode(mode) ? mockAgencyMeetingName(mode) : "Team Meeting"
   const facts = (input.discoveredFacts ?? []).filter((fact) => fact.trim())
   const openQuestions = (input.openQuestions ?? []).filter((question) => question.trim())
   const director = getVirtualTeamMember("director") ?? getVirtualTeamMember("sophie-reg")!
@@ -643,11 +684,12 @@ export function buildWrapUpPlanPrompt(input: BuildWrapUpPlanPromptInput): string
     ? [...input.priorTurns].reverse().find((turn) => turn.role === "user" && turn.text.trim())?.text.trim()
     : undefined
   const lines: string[] = [
-    `You are ${director.name} (director) · ${director.title}, the Meeting Chair closing this ${meeting} (${huddleRoundLabel(roundType)}) and producing the wrap-up package.`,
+    `You are ${director.name} (director) · ${director.title}, the Meeting Chair closing this ${meeting} and preparing the written actions for review.`,
     "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
     `Meeting topic: ${topic}`,
-    `Specialists on the call: ${specialistNameList(specialists) || "none"}.`,
   ]
+  if (agenda) lines.push(`Optional call agenda / overview from the user: ${agenda}`)
+  lines.push(`Specialists on the call: ${specialistNameList(specialists) || "none"}.`)
   if (isMockAgencyMode(mode)) lines.push(`Agency focus: ${mockAgencyMeetingFocus(mode)}.`)
   lines.push(...priorTurnLines(input.priorTurns))
   if (facts.length > 0) {
@@ -655,17 +697,17 @@ export function buildWrapUpPlanPrompt(input: BuildWrapUpPlanPromptInput): string
     for (const fact of facts) lines.push(`- ${fact}`)
   }
   if (openQuestions.length > 0) {
-    lines.push("Open unknowns still to resolve:")
+    lines.push("Open threads still to resolve:")
     for (const question of openQuestions) lines.push(`- ${question}`)
   }
   lines.push(
-    "Synthesize everything uncovered into an iterative, actionable First-Draft / Next-Iteration Package with these four clearly labeled Markdown sections:",
-    "1. **Confirmed Project Brief & Decisions** — the confirmed truths and decisions from the call.",
-    "2. **Scoped Draft Plan (for Agent Mode)** — concrete, focused steps to build the next draft cleanly in hours rather than trying to boil the ocean. Keep it scoped for this iteration.",
+    `Reference the Meeting Topic by name ("${topic}"). Synthesize everything uncovered into a clear, editable written package with these four clearly labeled Markdown sections:`,
+    "1. **Meeting Summary & Confirmed Facts** — concise summary tied to the meeting topic and the confirmed facts/decisions from the call.",
+    "2. **Proposed Action Plan (for Agent Mode)** — clean, concrete, scannable steps ready for the user to review and edit before handing to Agent mode.",
     "3. **Specialist Action Items** — single-line bullets in this exact format:",
     HUDDLE_ACTION_ITEM_FORMAT,
-    "4. **Follow-Up Review Call Agenda** — 2–3 specific checkpoints to review together once the draft is created.",
-    "Begin with a crisp 2-sentence spoken closing summary from Elena in plain spoken English, then present the four sections. No long tables and no preamble boilerplate.",
+    "4. **Suggested Next Call Checkpoints** — 2–3 specific checkpoints for the next call.",
+    "Begin with a warm 2-sentence spoken closing summary from Elena in plain spoken English, then present the four sections. No long tables and no preamble boilerplate.",
   )
   lines.push(
     `Use only valid OpenBio Virtual Team specialist IDs: ${VALID_AGENT_IDS.join(", ")}. Omit an action item rather than inventing an owner when no specialist is implied.`,
@@ -889,6 +931,7 @@ type SpeakerRunnerContext = {
 
 type SpeakerTurnResult =
   | { kind: "ok"; text: string; entry: HuddleTranscriptEntry }
+  | { kind: "silent"; text: string }
   | { kind: "cancelled" }
   | { kind: "error"; error: string }
 
@@ -900,6 +943,7 @@ async function runSpeakerTurn(
     isWrapUp: boolean
     index: number
     transform?: (rawText: string) => string
+    silent?: (transformedText: string) => boolean
   },
 ): Promise<SpeakerTurnResult> {
   const { member, isWrapUp, index } = input
@@ -934,6 +978,10 @@ async function runSpeakerTurn(
 
   const raw = (reply ?? "").trim()
   const text = (input.transform ? input.transform(raw) : raw).trim()
+  if (input.silent?.(text)) {
+    ctx.onTurnState?.(member.id, "idle")
+    return { kind: "silent", text }
+  }
   if (!text) {
     const failure = `${member.name} returned an empty reply.`
     ctx.onTurnState?.(member.id, "idle")
@@ -980,6 +1028,7 @@ export type RunChairOpeningInput = {
   mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   roster: readonly VirtualTeamId[]
   priorTurns?: readonly HuddleTranscriptEntry[]
   audioEnabled?: boolean
@@ -1012,6 +1061,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
   const emptyDirective: ChairDirective = {
     text: "",
     nextSpeaker: null,
+    keepSilent: false,
     facts: [],
     openQuestions: [],
     readyForWrapup: false,
@@ -1049,12 +1099,18 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
 
   const directorTurn = await runSpeakerTurn(ctx, {
     member: director,
-    prompt: buildChairOpeningPrompt({ mode, roundType, topic: input.topic, specialists }),
+    prompt: buildChairOpeningPrompt({
+      mode,
+      roundType,
+      topic: input.topic,
+      agenda: input.agenda,
+      specialists,
+    }),
     isWrapUp: false,
     index: 0,
     transform: (rawText) => {
       directive = parseChairDirective(rawText, specialists)
-      return directive.text || "Let's open the call and start with the first discovery question."
+      return directive.text || "Let's open the call and hear what you're working on."
     },
   })
   if (directorTurn.kind === "cancelled") {
@@ -1064,6 +1120,10 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
   if (directorTurn.kind === "error") {
     input.onActiveAgent?.(null)
     return { cancelled: false, entries, directive, nextSpeaker: null, actionItems, error: directorTurn.error }
+  }
+  if (directorTurn.kind === "silent") {
+    input.onActiveAgent?.(null)
+    return { cancelled: false, entries, directive, nextSpeaker: directive.nextSpeaker, actionItems }
   }
   entries.push(directorTurn.entry)
   input.onDirective?.(directive)
@@ -1080,6 +1140,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
           mode,
           roundType,
           topic: input.topic,
+          agenda: input.agenda,
           specialist: target,
           userMessage: input.topic,
           chairLeadIn: directorTurn.text,
@@ -1089,9 +1150,15 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
         isWrapUp: false,
         index: 1,
       })
-      if (specialistTurn.kind === "cancelled") {
+      if (specialistTurn.kind === "cancelled" || specialistTurn.kind === "silent") {
         input.onActiveAgent?.(null)
-        return { cancelled: true, entries, directive, nextSpeaker, actionItems }
+        return {
+          cancelled: specialistTurn.kind === "cancelled",
+          entries,
+          directive,
+          nextSpeaker,
+          actionItems,
+        }
       }
       if (specialistTurn.kind === "error") {
         input.onActiveAgent?.(null)
@@ -1123,8 +1190,10 @@ export type RunDiscoveryBeatInput = {
   mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   roster: readonly VirtualTeamId[]
   userMessage: string
+  activeSpecialistId?: VirtualTeamId | null
   priorTurns?: readonly HuddleTranscriptEntry[]
   discoveredFacts?: readonly string[]
   openQuestions?: readonly string[]
@@ -1167,6 +1236,7 @@ export async function runDiscoveryBeat(
   const emptyDirective: ChairDirective = {
     text: "",
     nextSpeaker: null,
+    keepSilent: false,
     facts: [],
     openQuestions: [],
     readyForWrapup: false,
@@ -1207,25 +1277,35 @@ export async function runDiscoveryBeat(
   let actionItems: SpecialistActionItem[] = []
   let directive = emptyDirective
 
+  const resolveNextSpeaker = () => {
+    const candidate =
+      directive.nextSpeaker ?? (directive.keepSilent ? (input.activeSpecialistId ?? null) : null)
+    if (!candidate) return null
+    return specialists.some((member) => member.id === candidate) ? candidate : null
+  }
+
   const chairTurn = await runSpeakerTurn(ctx, {
     member: director,
     prompt: buildChairRoutingPrompt({
       mode,
       roundType,
       topic: input.topic,
+      agenda: input.agenda,
       specialists,
       userMessage: input.userMessage,
       priorTurns: input.priorTurns,
       discoveredFacts: priorFacts,
       openQuestions: priorOpen,
       beatCount: input.beatCount ?? 0,
+      activeSpecialistId: input.activeSpecialistId ?? null,
     }),
     isWrapUp: false,
     index: 0,
     transform: (rawText) => {
       directive = parseChairDirective(rawText, specialists)
-      return directive.text || "Thanks — let's keep shaping the first draft."
+      return directive.text || (directive.keepSilent ? "" : "Thanks — let's keep going.")
     },
+    silent: () => directive.keepSilent && resolveNextSpeaker() !== null,
   })
   if (chairTurn.kind === "cancelled") {
     input.onActiveAgent?.(null)
@@ -1254,7 +1334,9 @@ export async function runDiscoveryBeat(
       error: chairTurn.error,
     }
   }
-  entries.push(chairTurn.entry)
+  const chairSilent = chairTurn.kind === "silent"
+  const chairSpokenText = chairSilent ? "" : chairTurn.text
+  if (!chairSilent) entries.push(chairTurn.entry)
   const facts = mergeHuddleTextList(priorFacts, directive.facts)
   const openQuestions = mergeHuddleTextList(priorOpen, directive.openQuestions)
   input.onDirective?.(directive)
@@ -1262,7 +1344,7 @@ export async function runDiscoveryBeat(
   if (directive.openQuestions.length > 0) input.onOpenQuestions?.(directive.openQuestions)
   if (directive.readyForWrapup) input.onReadyForWrapUp?.(true)
 
-  let nextSpeaker = directive.nextSpeaker
+  let nextSpeaker = resolveNextSpeaker()
   if (nextSpeaker) {
     const target = specialists.find((member) => member.id === nextSpeaker)
     if (!target) {
@@ -1274,19 +1356,20 @@ export async function runDiscoveryBeat(
           mode,
           roundType,
           topic: input.topic,
+          agenda: input.agenda,
           specialist: target,
           userMessage: input.userMessage,
-          chairLeadIn: chairTurn.text,
+          chairLeadIn: chairSpokenText || undefined,
           priorTurns: [...(input.priorTurns ?? []), ...entries],
           discoveredFacts: facts,
         }),
         isWrapUp: false,
         index: 1,
       })
-      if (specialistTurn.kind === "cancelled") {
+      if (specialistTurn.kind === "cancelled" || specialistTurn.kind === "silent") {
         input.onActiveAgent?.(null)
         return {
-          cancelled: true,
+          cancelled: specialistTurn.kind === "cancelled",
           entries,
           directive,
           nextSpeaker,
@@ -1338,6 +1421,7 @@ export type RunWrapUpPlanInput = {
   mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   roster: readonly VirtualTeamId[]
   priorTurns?: readonly HuddleTranscriptEntry[]
   discoveredFacts?: readonly string[]
@@ -1396,6 +1480,7 @@ export async function runWrapUpPlan(input: RunWrapUpPlanInput): Promise<RunWrapU
       mode,
       roundType,
       topic: input.topic,
+      agenda: input.agenda,
       specialists,
       priorTurns: input.priorTurns,
       discoveredFacts: input.discoveredFacts,
@@ -1411,6 +1496,10 @@ export async function runWrapUpPlan(input: RunWrapUpPlanInput): Promise<RunWrapU
   if (turn.kind === "error") {
     input.onActiveAgent?.(null)
     return { cancelled: false, entries, actionItems, wrapUpPlan: "", error: turn.error }
+  }
+  if (turn.kind === "silent") {
+    input.onActiveAgent?.(null)
+    return { cancelled: false, entries, actionItems, wrapUpPlan: "", error: "Meeting chair returned no visible reply." }
   }
   entries.push(turn.entry)
   const parsed = extractHuddleActionItems(turn.text)
@@ -1433,9 +1522,10 @@ export function buildHuddleActionPrompt(item: SpecialistActionItem) {
 }
 
 export type FormatHuddleMinutesInput = {
-  mode: HuddleMode
+  mode?: HuddleMode
   roundType?: HuddleRoundType
   topic: string
+  agenda?: string
   participants: readonly (VirtualTeamId | string)[]
   entries: readonly HuddleTranscriptEntry[]
   actionItems: readonly SpecialistActionItem[]
@@ -1472,9 +1562,8 @@ function extractWrapUpSection(plan: string, matcher: RegExp) {
 }
 
 export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): string {
-  const modeLabel = huddleModeExportName(input.mode)
-  const roundLabel = huddleRoundLabel(input.roundType ?? "kickoff")
-  const topic = singleLine(input.topic, "Team Huddle")
+  const topic = singleLine(input.topic, "Team Meeting")
+  const agenda = singleLine(input.agenda ?? "")
   const participants = input.participants
     .map((id) => {
       const member = getVirtualTeamMember(id)
@@ -1485,11 +1574,10 @@ export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): st
   const openQuestions = (input.openQuestions ?? []).map((question) => question.trim()).filter(Boolean)
   const wrapUpPlan = (input.wrapUpPlan ?? "").trim()
   const lines: string[] = [
-    `# Team Huddle Minutes — ${modeLabel}`,
+    `# Team Meeting Minutes — ${topic}`,
     "",
-    `- **Mode:** ${modeLabel}`,
-    `- **Call Round:** ${roundLabel}`,
-    `- **Topic:** ${topic}`,
+    `- **Meeting Topic:** ${topic}`,
+    ...(agenda ? [`- **Brief Agenda / Overview:** ${agenda}`] : []),
     `- **Participants:** ${participants || "—"}`,
     `- **Turns:** ${input.entries.length}`,
     "",
@@ -1516,7 +1604,7 @@ export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): st
       )
     }
   }
-  lines.push("## Uncovered Facts / Decisions", "")
+  lines.push("## Meeting Summary & Confirmed Facts", "")
   if (facts.length === 0) {
     lines.push("_No facts or decisions recorded yet._", "")
   } else {
@@ -1531,16 +1619,14 @@ export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): st
     lines.push("")
   }
   if (wrapUpPlan) {
-    const scopedPlan =
-      extractWrapUpSection(wrapUpPlan, /scoped draft plan|first[- ]?draft plan|next[- ]iteration plan/i) ||
-      wrapUpPlan
-    const agenda =
-      extractWrapUpSection(wrapUpPlan, /follow[- ]?up review call agenda|agenda for follow|next call focus/i) ||
-      "_To be confirmed on the follow-up review call._"
-    lines.push("## Scoped Draft Plan", "", scopedPlan, "")
-    lines.push("## Follow-Up Review Call Agenda", "", agenda, "")
+    const proposedPlan =
+      extractWrapUpSection(
+        wrapUpPlan,
+        /proposed action plan|scoped draft plan|first[- ]?draft plan|next[- ]iteration plan/i,
+      ) || wrapUpPlan
+    lines.push("## Proposed Action Plan (for Agent Mode)", "", proposedPlan, "")
   }
-  const gapMode = isMockAgencyMode(input.mode)
+  const gapMode = input.mode ? isMockAgencyMode(input.mode) : false
   lines.push(gapMode ? "## Prioritized Gap List" : "## Specialist Action Items", "")
   const items = gapMode
     ? sortSpecialistActionItemsByPriority(input.actionItems)
@@ -1551,6 +1637,14 @@ export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): st
     for (const item of items) {
       lines.push(`- **[${item.agentId} | ${item.priority}]** ${item.title} — ${item.detail}`)
     }
+  }
+  if (wrapUpPlan) {
+    const checkpoints =
+      extractWrapUpSection(
+        wrapUpPlan,
+        /suggested next call checkpoints|follow[- ]?up review call agenda|agenda for follow|next call focus/i,
+      ) || "_To be confirmed on the next call._"
+    lines.push("", "## Suggested Next Call Checkpoints", "", checkpoints)
   }
   return `${lines.join("\n").trimEnd()}\n`
 }

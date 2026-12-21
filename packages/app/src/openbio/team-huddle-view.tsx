@@ -17,10 +17,6 @@ import { readPair, useOpenBioMode, writePair } from "./pair"
 import {
   createHuddleEntry,
   createHuddleState,
-  HUDDLE_MODES,
-  HUDDLE_PRESET_CLINICAL_STATS,
-  HUDDLE_PRESET_CORE_STRATEGY,
-  HUDDLE_ROUND_TYPES,
   HUDDLE_SPECIALIST_IDS,
   isMockAgencyMode,
   mergeSpecialistActionItems,
@@ -28,7 +24,6 @@ import {
   useTeamHuddlePanel,
   validateHuddleRoster,
   type HuddleMode,
-  type HuddleRoundType,
   type HuddleTileStatus,
   type HuddleTranscriptEntry,
 } from "./huddle-state"
@@ -69,23 +64,11 @@ function formatTimestamp(timestamp: number, locale: string) {
   }
 }
 
-function modeLabelKey(mode: HuddleMode) {
-  if (mode === "mock-fda-pre-ind") return "openbio.huddle.mode.mockFdaPreInd" as const
-  if (mode === "mock-fda-type-c") return "openbio.huddle.mode.mockFdaTypeC" as const
-  if (mode === "mock-ema-sa") return "openbio.huddle.mode.mockEmaSa" as const
-  return "openbio.huddle.mode.strategy" as const
-}
-
 function modeBadgeKey(mode: HuddleMode) {
   if (mode === "mock-fda-pre-ind") return "openbio.huddle.modeBadge.fdaPreInd" as const
   if (mode === "mock-fda-type-c") return "openbio.huddle.modeBadge.fdaTypeC" as const
   if (mode === "mock-ema-sa") return "openbio.huddle.modeBadge.emaSa" as const
   return "openbio.huddle.modeBadge.strategy" as const
-}
-
-function roundLabelKey(roundType: HuddleRoundType) {
-  if (roundType === "followup") return "openbio.huddle.round.followup" as const
-  return "openbio.huddle.round.kickoff" as const
 }
 
 function handsFreeStatusKey(state: VadState) {
@@ -394,6 +377,13 @@ export function TeamHuddleView() {
     text: string
   }) => speakMessage({ key: entry.id, agentId: specialist.id, text, firstMaxChars: 140 })
 
+  const handleEntry = (entry: HuddleTranscriptEntry) => {
+    huddle.addEntry(entry)
+    if (entry.role === "specialist" && entry.agentId && entry.agentId !== "director") {
+      huddle.setActiveSpecialist(entry.agentId)
+    }
+  }
+
   const startHuddle = async () => {
     if (!huddle.start()) return
     setUi({ activeTab: "transcript", inputText: "", running: true, opening: true })
@@ -407,12 +397,13 @@ export function TeamHuddleView() {
       mode: huddle.state.mode,
       roundType: huddle.state.roundType,
       topic: huddle.state.topic,
+      agenda: huddle.state.agenda,
       roster: huddle.state.roster,
       priorTurns: [],
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
       speakTurn,
-      onEntry: (entry) => huddle.addEntry(entry),
+      onEntry: handleEntry,
       onDirective: (directive) => {
         if (directive.facts.length > 0) huddle.addDiscoveredFacts(directive.facts)
         if (directive.openQuestions.length > 0) huddle.addOpenQuestions(directive.openQuestions)
@@ -458,8 +449,10 @@ export function TeamHuddleView() {
       mode: huddle.state.mode,
       roundType: huddle.state.roundType,
       topic: huddle.state.topic,
+      agenda: huddle.state.agenda,
       roster: huddle.state.roster,
       userMessage: message,
+      activeSpecialistId: huddle.state.activeSpecialistId,
       priorTurns,
       discoveredFacts: [...huddle.state.discoveredFacts],
       openQuestions: [...huddle.state.openQuestions],
@@ -467,7 +460,7 @@ export function TeamHuddleView() {
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
       speakTurn,
-      onEntry: (entry) => huddle.addEntry(entry),
+      onEntry: handleEntry,
       onDirective: (directive) => {
         if (directive.facts.length > 0) huddle.addDiscoveredFacts(directive.facts)
         if (directive.openQuestions.length > 0) huddle.addOpenQuestions(directive.openQuestions)
@@ -506,6 +499,7 @@ export function TeamHuddleView() {
       mode: huddle.state.mode,
       roundType: huddle.state.roundType,
       topic: huddle.state.topic,
+      agenda: huddle.state.agenda,
       roster: huddle.state.roster,
       priorTurns,
       discoveredFacts: [...huddle.state.discoveredFacts],
@@ -514,7 +508,7 @@ export function TeamHuddleView() {
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
       speakTurn,
-      onEntry: (entry) => huddle.addEntry(entry),
+      onEntry: handleEntry,
       onActionItems: applyActionItems,
       onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
       onActiveAgent: (agentId) => huddle.setActiveAgent(agentId),
@@ -526,6 +520,7 @@ export function TeamHuddleView() {
     huddle.setError(result.error ?? null)
     if (!result.cancelled && result.wrapUpPlan.trim()) {
       huddle.setWrapUpPlan(result.wrapUpPlan)
+      huddle.setEditablePlanText(result.wrapUpPlan)
       huddle.setWrappedUp(true)
       huddle.setReadyForWrapUp(false)
     }
@@ -626,7 +621,7 @@ export function TeamHuddleView() {
   }
 
   const sendPlanToAgent = () => {
-    const plan = huddle.state.wrapUpPlan.trim()
+    const plan = huddle.state.editablePlanText.trim()
     if (!plan) return
     handoffToAgent(formatPlanToAgentPrompt(plan, labels()))
   }
@@ -639,18 +634,19 @@ export function TeamHuddleView() {
       mode: huddle.state.mode,
       roundType: huddle.state.roundType,
       topic: topicLabel(),
+      agenda: huddle.state.agenda,
       participants,
       entries: huddle.state.entries,
       actionItems: huddle.state.actionItems,
       discoveredFacts: huddle.state.discoveredFacts,
       openQuestions: huddle.state.openQuestions,
-      wrapUpPlan: huddle.state.wrapUpPlan,
+      wrapUpPlan: huddle.state.editablePlanText,
     })
     const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement("a")
     anchor.href = url
-    anchor.download = `openbio-team-huddle-${huddle.state.mode}.md`
+    anchor.download = `openbio-team-meeting-${huddle.state.mode}.md`
     anchor.rel = "noopener"
     document.body.appendChild(anchor)
     anchor.click()
@@ -757,67 +753,32 @@ export function TeamHuddleView() {
                     </div>
 
                     <div class="openbio-huddle-setup-field">
-                      <label for="openbio-huddle-mode-select" class="openbio-huddle-field-label">
-                        {language.t("openbio.huddle.modeLabel")}
+                      <label for="openbio-huddle-topic-input" class="openbio-huddle-field-label">
+                        {language.t("openbio.huddle.topicLabel")}
                       </label>
-                      <select
-                        id="openbio-huddle-mode-select"
-                        data-testid="openbio-huddle-mode-select"
-                        class="openbio-huddle-mode-select"
-                        value={huddle.state.mode}
-                        onChange={(event) => huddle.setMode(event.currentTarget.value as HuddleMode)}
-                      >
-                        <For each={HUDDLE_MODES}>
-                          {(mode) => (
-                            <option value={mode}>{language.t(modeLabelKey(mode))}</option>
-                          )}
-                        </For>
-                      </select>
+                      <input
+                        id="openbio-huddle-topic-input"
+                        data-testid="openbio-huddle-topic-input"
+                        class="openbio-huddle-topic-input"
+                        value={huddle.state.topic}
+                        placeholder={language.t("openbio.huddle.topicPlaceholder")}
+                        onInput={(event) => huddle.setTopic(event.currentTarget.value)}
+                      />
                     </div>
 
                     <div class="openbio-huddle-setup-field">
-                      <label for="openbio-huddle-round-select" class="openbio-huddle-field-label">
-                        {language.t("openbio.huddle.roundLabel")}
+                      <label for="openbio-meeting-agenda-input" class="openbio-huddle-field-label">
+                        {language.t("openbio.huddle.agendaLabel")}
                       </label>
-                      <select
-                        id="openbio-huddle-round-select"
-                        data-testid="openbio-huddle-round-select"
-                        class="openbio-huddle-mode-select"
-                        value={huddle.state.roundType}
-                        onChange={(event) =>
-                          huddle.setRoundType(event.currentTarget.value as HuddleRoundType)
-                        }
-                      >
-                        <For each={HUDDLE_ROUND_TYPES}>
-                          {(roundType) => (
-                            <option value={roundType}>{language.t(roundLabelKey(roundType))}</option>
-                          )}
-                        </For>
-                      </select>
-                    </div>
-
-                    <div class="openbio-huddle-presets">
-                      <span class="openbio-huddle-field-label">
-                        {language.t("openbio.huddle.lineupPresets")}
-                      </span>
-                      <div class="openbio-huddle-preset-row">
-                        <button
-                          type="button"
-                          data-testid="openbio-huddle-preset-core"
-                          class="openbio-huddle-preset"
-                          onClick={() => huddle.setRoster(HUDDLE_PRESET_CORE_STRATEGY)}
-                        >
-                          {language.t("openbio.huddle.preset.coreStrategy")}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="openbio-huddle-preset-clinical"
-                          class="openbio-huddle-preset"
-                          onClick={() => huddle.setRoster(HUDDLE_PRESET_CLINICAL_STATS)}
-                        >
-                          {language.t("openbio.huddle.preset.clinicalStats")}
-                        </button>
-                      </div>
+                      <textarea
+                        id="openbio-meeting-agenda-input"
+                        data-testid="openbio-meeting-agenda-input"
+                        class="openbio-huddle-agenda-input"
+                        rows={3}
+                        value={huddle.state.agenda}
+                        placeholder={language.t("openbio.huddle.agendaPlaceholder")}
+                        onInput={(event) => huddle.setAgenda(event.currentTarget.value)}
+                      />
                     </div>
 
                     <div class="openbio-huddle-roster">
@@ -865,41 +826,6 @@ export function TeamHuddleView() {
                         </For>
                       </div>
                     </div>
-
-                    <div class="openbio-huddle-setup-field">
-                      <label for="openbio-huddle-topic-input" class="openbio-huddle-field-label">
-                        {language.t("openbio.huddle.topicLabel")}
-                      </label>
-                      <input
-                        id="openbio-huddle-topic-input"
-                        data-testid="openbio-huddle-topic-input"
-                        class="openbio-huddle-topic-input"
-                        value={huddle.state.topic}
-                        placeholder={language.t("openbio.huddle.topicPlaceholder")}
-                        onInput={(event) => huddle.setTopic(event.currentTarget.value)}
-                      />
-                    </div>
-
-                    <label
-                      class="openbio-huddle-wrapup-toggle"
-                      classList={{ "openbio-huddle-wrapup-toggle-locked": isMock() }}
-                    >
-                      <input
-                        type="checkbox"
-                        data-testid="openbio-huddle-wrapup-toggle"
-                        checked={huddle.state.wrapUp}
-                        disabled={isMock()}
-                        onChange={(event) => huddle.setWrapUp(event.currentTarget.checked)}
-                      />
-                      <span>
-                        <span class="openbio-huddle-wrapup-title">
-                          {language.t("openbio.huddle.wrapUpLabel")}
-                        </span>
-                        <span class="openbio-huddle-wrapup-copy">
-                          {language.t("openbio.huddle.wrapUpCopy")}
-                        </span>
-                      </span>
-                    </label>
 
                     <Show when={errorText()}>
                       <div role="alert" class="openbio-huddle-error">
@@ -1184,22 +1110,35 @@ export function TeamHuddleView() {
                         </Show>
                       </div>
                     </div>
-                    <Show when={huddle.state.wrappedUp || huddle.state.wrapUpPlan.trim()}>
+                    <Show
+                      when={
+                        huddle.state.wrappedUp ||
+                        huddle.state.editablePlanText.trim() ||
+                        huddle.state.wrapUpPlan.trim()
+                      }
+                    >
                       <div class="openbio-huddle-brief-block openbio-huddle-plan-block">
-                        <div class="openbio-huddle-brief-label">
-                          {language.t("openbio.huddle.scopedPlanLabel")}
-                        </div>
-                        <div
-                          data-testid="openbio-huddle-plan"
-                          class="openbio-huddle-plan"
+                        <label
+                          for="openbio-meeting-plan-editor"
+                          class="openbio-huddle-brief-label"
                         >
-                          {huddle.state.wrapUpPlan}
-                        </div>
+                          {language.t("openbio.huddle.writtenActionPlanLabel")}
+                        </label>
+                        <textarea
+                          id="openbio-meeting-plan-editor"
+                          data-testid="openbio-meeting-plan-editor"
+                          class="openbio-huddle-plan-editor"
+                          rows={12}
+                          value={huddle.state.editablePlanText}
+                          onInput={(event) =>
+                            huddle.setEditablePlanText(event.currentTarget.value)
+                          }
+                        />
                         <button
                           type="button"
                           data-testid="openbio-huddle-send-plan-btn"
                           class="openbio-huddle-primary-btn openbio-huddle-send-plan-btn"
-                          disabled={ui.running || !huddle.state.wrapUpPlan.trim()}
+                          disabled={ui.running || !huddle.state.editablePlanText.trim()}
                           onClick={sendPlanToAgent}
                         >
                           {language.t("openbio.huddle.sendFullPlanToAgent")}
