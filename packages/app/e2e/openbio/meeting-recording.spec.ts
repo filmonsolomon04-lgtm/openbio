@@ -16,15 +16,15 @@ const AGENTS = [
   { name: "plan", mode: "primary", native: false, model },
   { name: "chat", mode: "primary", native: false, model },
   { name: "director", mode: "all", native: false, model },
-  { name: "sophie-reg", mode: "subagent", native: false, model },
-  { name: "jenny-md", mode: "subagent", native: false, model },
-  { name: "bob-biostats", mode: "subagent", native: false, model },
-  { name: "marcus-cmc", mode: "subagent", native: false, model },
-  { name: "hannah-clinpharm", mode: "subagent", native: false, model },
-  { name: "anders-nonclinical", mode: "subagent", native: false, model },
-  { name: "claire-writer", mode: "subagent", native: false, model },
-  { name: "nadia-qa", mode: "subagent", native: false, model },
-  { name: "victor-redteam", mode: "subagent", native: false, model },
+  { name: "sophie-reg", mode: "all", native: false, model },
+  { name: "jenny-md", mode: "all", native: false, model },
+  { name: "bob-biostats", mode: "all", native: false, model },
+  { name: "marcus-cmc", mode: "all", native: false, model },
+  { name: "hannah-clinpharm", mode: "all", native: false, model },
+  { name: "anders-nonclinical", mode: "all", native: false, model },
+  { name: "claire-writer", mode: "all", native: false, model },
+  { name: "nadia-qa", mode: "all", native: false, model },
+  { name: "victor-redteam", mode: "all", native: false, model },
   { name: "ectd-publisher", mode: "subagent", native: false, model },
 ]
 
@@ -35,7 +35,7 @@ const VOICE_STATUS = {
   tts_ready: true,
   max_upload_bytes: 150 * 1024 * 1024,
   max_speak_chars: 4000,
-  voices: AGENTS.filter((agent) => agent.name === "director" || agent.mode === "subagent").map((agent) => ({
+  voices: AGENTS.filter((agent) => !["build", "plan", "chat"].includes(agent.name)).map((agent) => ({
     id: agent.name,
     voice: `voice-${agent.name}`,
     lang: "en-us",

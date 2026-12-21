@@ -78,7 +78,8 @@ import {
   parseSpecialistActionItems,
 } from "@/openbio/meeting-minutes"
 import { MeetingRecordingUserBubble } from "@/openbio/meeting-recording-bubble"
-import { autoSpeak, createAutoSpeakTracker, speakMessage } from "@/openbio/voice-state"
+import { autoSpeak, autoSpeakAgentIdFor, createAutoSpeakTracker, speakMessage } from "@/openbio/voice-state"
+import { VoiceListenButton } from "@/openbio/voice-listen-button"
 import {
   getVirtualTeamMember,
   isVirtualTeamAgent,
@@ -353,10 +354,13 @@ export function MessageTimeline(props: {
     if (!id) return
     const messages = sessionMessages()
     if (!autoSpeakTracker.isPrimed(id)) autoSpeakTracker.prime(id, messages.map((message) => message.id))
-    const enabled = autoSpeak() && openbio.mode() === "plan"
+    const mode = openbio.mode()
+    const enabled = autoSpeak() && (mode === "plan" || mode === "chat")
     const idle = sessionStatus().type === "idle"
     for (const message of messages) {
-      if (message.role !== "assistant" || message.agent !== "director") continue
+      if (message.role !== "assistant") continue
+      const agentId = autoSpeakAgentIdFor(mode, message.agent)
+      if (!agentId) continue
       if (autoSpeakTracker.isHistorical(id, message.id)) continue
       const text = cleanAssistantText(getMsgParts(message.id))
       if (!text.trim()) continue
@@ -376,7 +380,7 @@ export function MessageTimeline(props: {
       ) {
         continue
       }
-      void speakMessage({ key: `assistant:${message.id}`, agentId: "director", text })
+      void speakMessage({ key: `assistant:${message.id}`, agentId, text })
     }
   })
   const childTaskDescription = createMemo(() => {
@@ -1230,6 +1234,17 @@ export function MessageTimeline(props: {
       if (!item || item.type !== "tool") return
       return virtualTeamTaskMember(item)
     })
+    const chatMessageID = createMemo<string | undefined>(() => {
+      const currentMessage = message()
+      const group = row().group
+      if (!currentMessage || currentMessage.role !== "assistant" || currentMessage.agent !== "chat") return
+      if (group.type !== "part" || group.ref.messageID !== currentMessage.id) return
+      const first = getMsgParts(currentMessage.id).find((item) =>
+        renderable(item, settings.general.showReasoningSummaries()),
+      )
+      if (!first || first.id !== group.ref.partID) return
+      return currentMessage.id
+    })
     const assistantMessageText = createMemo(() => {
       const current = message()
       if (!current) return ""
@@ -1245,6 +1260,18 @@ export function MessageTimeline(props: {
               text={assistantMessageText()}
               keyId={`assistant:${message()?.id ?? member().id}`}
             />
+          )}
+        </Show>
+        <Show when={chatMessageID()}>
+          {(messageID) => (
+            <div data-component="openbio-chat-voice" class="openbio-chat-voice-row">
+              <VoiceListenButton
+                keyId={`assistant:${messageID()}`}
+                agentId="chat"
+                text={assistantMessageText()}
+                label={language.t("openbio.voice.listenTo", { name: "OpenBio Chat" })}
+              />
+            </div>
           )}
         </Show>
         <Show when={message()}>

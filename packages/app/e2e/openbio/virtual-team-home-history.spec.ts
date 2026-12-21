@@ -29,15 +29,15 @@ const AGENTS = [
   { name: "plan", mode: "primary", native: false, model },
   { name: "chat", mode: "primary", native: false, model },
   { name: "director", mode: "all", native: false, model },
-  { name: "sophie-reg", mode: "subagent", native: false, model },
-  { name: "jenny-md", mode: "subagent", native: false, model },
-  { name: "bob-biostats", mode: "subagent", native: false, model },
-  { name: "marcus-cmc", mode: "subagent", native: false, model },
-  { name: "hannah-clinpharm", mode: "subagent", native: false, model },
-  { name: "anders-nonclinical", mode: "subagent", native: false, model },
-  { name: "claire-writer", mode: "subagent", native: false, model },
-  { name: "nadia-qa", mode: "subagent", native: false, model },
-  { name: "victor-redteam", mode: "subagent", native: false, model },
+  { name: "sophie-reg", mode: "all", native: false, model },
+  { name: "jenny-md", mode: "all", native: false, model },
+  { name: "bob-biostats", mode: "all", native: false, model },
+  { name: "marcus-cmc", mode: "all", native: false, model },
+  { name: "hannah-clinpharm", mode: "all", native: false, model },
+  { name: "anders-nonclinical", mode: "all", native: false, model },
+  { name: "claire-writer", mode: "all", native: false, model },
+  { name: "nadia-qa", mode: "all", native: false, model },
+  { name: "victor-redteam", mode: "all", native: false, model },
   { name: "ectd-publisher", mode: "subagent", native: false, model },
 ]
 
@@ -216,7 +216,8 @@ test.describe("OpenBio Virtual Team home and searchable History", () => {
     await teamHomeGrid.locator("[data-openbio-home-specialist='bob-biostats'] .openbio-team-card-name").click()
     await expect(planMode).toHaveAttribute("aria-pressed", "true")
     await expect(chip).toBeVisible()
-    await expect(chip).toContainText("Consulting: Bob · Biostatistician (via Elena) · read-only")
+    await expect(chip).toContainText("Consulting: Bob · Biostatistician · read-only")
+    await expect(chip).not.toContainText("via Elena")
     await expect(composer.locator('[data-component="prompt-input"][contenteditable="true"]')).toBeFocused()
 
     // Checking 1 specialist immediately shows the inline action bar and consults that specialist.
@@ -228,7 +229,8 @@ test.describe("OpenBio Virtual Team home and searchable History", () => {
     await expect(teamHome.locator('[data-action="openbio-home-clear-selected"]')).toBeVisible()
     await teamHome.locator('[data-action="openbio-home-consult-selected"]').click()
     await expect(planMode).toHaveAttribute("aria-pressed", "true")
-    await expect(chip).toContainText("Consulting: Jenny, MD")
+    await expect(chip).toContainText("Consulting: Jenny, MD · Clinical & Medical Reviewer · read-only")
+    await expect(chip).not.toContainText("via Elena")
     await expect(teamHome.locator("[data-component='openbio-home-multiselect']")).toHaveCount(0)
     await expect(teamHome.getByLabel("Select Jenny, MD for combined review")).not.toBeChecked()
 

@@ -3,66 +3,116 @@
     "voice": "af_heart",
     "lang": "en-us",
     "speed": 1.0,
-    "label": "Elena (Project Director)"
+    "label": "Elena (Project Director)",
+    "kokoro": { "voice": "af_heart", "lang": "en-us", "speed": 1.0 },
+    "piper": { "model": "en_US-lessac-medium.onnx", "length_scale": 1.0 }
   },
   "sophie-reg": {
     "voice": "bf_emma",
     "lang": "en-gb",
     "speed": 1.0,
-    "label": "Sophie (Regulatory Affairs)"
+    "label": "Sophie (Regulatory Affairs)",
+    "kokoro": { "voice": "bf_emma", "lang": "en-gb", "speed": 1.0 },
+    "piper": { "model": "en_GB-alba-medium.onnx", "length_scale": 1.0 }
   },
   "jenny-md": {
     "voice": "af_bella",
     "lang": "en-us",
     "speed": 1.0,
-    "label": "Jenny, MD (Clinical & Medical Reviewer)"
+    "label": "Jenny, MD (Clinical & Medical Reviewer)",
+    "kokoro": { "voice": "af_bella", "lang": "en-us", "speed": 1.0 },
+    "piper": { "model": "en_US-amy-medium.onnx", "length_scale": 1.0 }
   },
   "bob-biostats": {
     "voice": "am_michael",
     "lang": "en-us",
     "speed": 1.0,
-    "label": "Bob (Biostatistician)"
+    "label": "Bob (Biostatistician)",
+    "kokoro": { "voice": "am_michael", "lang": "en-us", "speed": 1.0 },
+    "piper": { "model": "en_US-ryan-medium.onnx", "length_scale": 1.0 }
   },
   "marcus-cmc": {
     "voice": "bm_george",
     "lang": "en-gb",
     "speed": 1.0,
-    "label": "Marcus (CMC & Biopharmaceutics Lead)"
+    "label": "Marcus (CMC & Biopharmaceutics Lead)",
+    "kokoro": { "voice": "bm_george", "lang": "en-gb", "speed": 1.0 },
+    "piper": { "model": "en_GB-alan-medium.onnx", "length_scale": 1.0 }
   },
   "hannah-clinpharm": {
     "voice": "af_sarah",
     "lang": "en-us",
     "speed": 1.0,
-    "label": "Hannah (Clinical Pharmacology Lead)"
+    "label": "Hannah (Clinical Pharmacology Lead)",
+    "kokoro": { "voice": "af_sarah", "lang": "en-us", "speed": 1.0 },
+    "piper": {
+      "model": "en_US-libritts_r-medium.onnx",
+      "speaker_id": 0,
+      "length_scale": 1.0
+    }
   },
   "anders-nonclinical": {
     "voice": "bm_daniel",
     "lang": "en-gb",
     "speed": 1.0,
-    "label": "Anders (Nonclinical / Pharm-Tox Lead)"
+    "label": "Anders (Nonclinical / Pharm-Tox Lead)",
+    "kokoro": { "voice": "bm_daniel", "lang": "en-gb", "speed": 1.0 },
+    "piper": { "model": "en_GB-northern_english_male-medium.onnx", "length_scale": 1.0 }
   },
   "claire-writer": {
     "voice": "bf_alice",
     "lang": "en-gb",
     "speed": 1.0,
-    "label": "Claire (Medical Writer)"
+    "label": "Claire (Medical Writer)",
+    "kokoro": { "voice": "bf_alice", "lang": "en-gb", "speed": 1.0 },
+    "piper": {
+      "model": "en_US-libritts_r-medium.onnx",
+      "speaker_id": 100,
+      "length_scale": 1.0
+    }
   },
   "nadia-qa": {
     "voice": "af_nicole",
     "lang": "en-us",
     "speed": 1.0,
-    "label": "Nadia (QA / QC Verifier)"
+    "label": "Nadia (QA / QC Verifier)",
+    "kokoro": { "voice": "af_nicole", "lang": "en-us", "speed": 1.0 },
+    "piper": {
+      "model": "en_US-libritts_r-medium.onnx",
+      "speaker_id": 250,
+      "length_scale": 1.0
+    }
   },
   "victor-redteam": {
     "voice": "am_adam",
     "lang": "en-us",
     "speed": 1.0,
-    "label": "Victor (Red Team / Mock FDA Challenger)"
+    "label": "Victor (Red Team / Mock FDA Challenger)",
+    "kokoro": { "voice": "am_adam", "lang": "en-us", "speed": 1.0 },
+    "piper": {
+      "model": "en_US-libritts_r-medium.onnx",
+      "speaker_id": 400,
+      "length_scale": 1.0
+    }
   },
   "ectd-publisher": {
     "voice": "bm_lewis",
     "lang": "en-gb",
     "speed": 1.0,
-    "label": "eCTD Publisher"
+    "label": "eCTD Publisher",
+    "kokoro": { "voice": "bm_lewis", "lang": "en-gb", "speed": 1.0 },
+    "piper": {
+      "model": "en_US-libritts_r-medium.onnx",
+      "speaker_id": 600,
+      "length_scale": 1.0
+    }
+  },
+  "chat": {
+    "voice": "af_nova",
+    "lang": "en-us",
+    "speed": 1.0,
+    "label": "OpenBio Chat",
+    "kokoro": { "voice": "af_nova", "lang": "en-us", "speed": 1.0 },
+    "piper": { "model": "en_US-lessac-medium.onnx", "length_scale": 1.0 }
   }
 }

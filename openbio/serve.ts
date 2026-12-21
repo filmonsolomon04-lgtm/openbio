@@ -82,6 +82,7 @@ async function handleVoiceStatus(): Promise<Response> {
     available,
     stt_ready: status.stt_ready,
     tts_ready: status.tts_ready,
+    tts_engine: status.tts_engine,
     max_upload_bytes: maxUploadBytes,
     max_speak_chars: maxSpeakChars,
     voices,

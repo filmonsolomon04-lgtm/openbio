@@ -4,11 +4,14 @@ import { nextAdoptedPair, sessionPairCategory } from "./pair"
 import {
   applyConsultRouting,
   buildConsultRoutingPreamble,
+  consultRoutingAgent,
+  directConsultAgentId,
   formatConsultChipLabel,
   formatConsultLabel,
   formatConsultRecipientLabel,
   getVirtualTeamMember,
   getVirtualTeamMembers,
+  isDirectConsultSpecialist,
   isPlanFamilyAgent,
   isVirtualTeamAgent,
   normalizeConsult,
@@ -58,9 +61,12 @@ describe("virtual team registry", () => {
     expect(config.agent?.director).toMatchObject({ mode: "all", model: "opencode-go/glm-5.3" })
     expect(JSON.stringify(config.agent?.director)).toContain("clarifying questions")
     expect(JSON.stringify(config.agent?.director)).toContain("Do NOT immediately launch parallel")
-    for (const id of agentIds.filter((id) => id !== "director")) {
-      expect(config.agent?.[id]).toMatchObject({ mode: "subagent", model: "opencode-go/glm-5.3" })
+    expect(JSON.stringify(config.agent?.director)).toContain("Start every reply directly with the substantive answer")
+    for (const id of agentIds.filter((id) => id !== "director" && id !== "ectd-publisher")) {
+      expect(config.agent?.[id]).toMatchObject({ mode: "all", model: "opencode-go/glm-5.3" })
+      expect(JSON.stringify(config.agent?.[id])).toContain("Start every reply directly with the substantive answer")
     }
+    expect(config.agent?.["ectd-publisher"]).toMatchObject({ mode: "subagent", model: "opencode-go/glm-5.3" })
   })
 
   test("classifies Virtual Team and Plan-family agents", () => {
@@ -69,6 +75,19 @@ describe("virtual team registry", () => {
       expect(isPlanFamilyAgent(id)).toBe(true)
       expect(sessionPairCategory(id)).toBe("plan")
     }
+    for (const id of EXPECTED_IDS.filter((id) => id !== "director" && id !== "ectd-publisher")) {
+      expect(isDirectConsultSpecialist(id)).toBe(true)
+      expect(directConsultAgentId({ kind: "specialists", ids: [id] })).toBe(id)
+      expect(consultRoutingAgent({ kind: "specialists", ids: [id] })).toBe(id)
+    }
+    expect(isDirectConsultSpecialist("director")).toBe(false)
+    expect(isDirectConsultSpecialist("ectd-publisher")).toBe(false)
+    expect(directConsultAgentId({ kind: "specialists", ids: ["ectd-publisher"] })).toBeUndefined()
+    expect(consultRoutingAgent({ kind: "specialists", ids: ["ectd-publisher"] })).toBe("director")
+    expect(directConsultAgentId({ kind: "specialists", ids: ["sophie-reg", "jenny-md"] })).toBeUndefined()
+    expect(consultRoutingAgent({ kind: "specialists", ids: ["sophie-reg", "jenny-md"] })).toBe("director")
+    expect(consultRoutingAgent({ kind: "director" })).toBe("director")
+    expect(consultRoutingAgent(null)).toBeUndefined()
     expect(isVirtualTeamAgent("plan")).toBe(false)
     expect(isPlanFamilyAgent("plan")).toBe(true)
     expect(sessionPairCategory("plan")).toBe("plan")
@@ -138,7 +157,10 @@ describe("virtual team registry", () => {
       "Consulting: Elena · Project Director · read-only",
     )
     expect(formatConsultChipLabel({ kind: "specialists", ids: ["bob-biostats"] })).toBe(
-      "Consulting: Bob · Biostatistician (via Elena) · read-only",
+      "Consulting: Bob · Biostatistician · read-only",
+    )
+    expect(formatConsultChipLabel({ kind: "specialists", ids: ["ectd-publisher"] })).toBe(
+      "Consulting: eCTD Publisher · Publishing & Layout (via Elena) · read-only",
     )
     expect(
       formatConsultChipLabel({ kind: "specialists", ids: ["sophie-reg", "jenny-md", "bob-biostats"] }),
@@ -146,7 +168,10 @@ describe("virtual team registry", () => {
     expect(formatConsultLabel(null)).toBe("")
     expect(formatConsultRecipientLabel({ kind: "director" })).toBe("To Elena · Project Director")
     expect(formatConsultRecipientLabel({ kind: "specialists", ids: ["bob-biostats"] })).toBe(
-      "To Bob · Biostatistician (via Elena)",
+      "To Bob · Biostatistician",
+    )
+    expect(formatConsultRecipientLabel({ kind: "specialists", ids: ["ectd-publisher"] })).toBe(
+      "To eCTD Publisher · Publishing & Layout (via Elena)",
     )
     expect(
       formatConsultRecipientLabel({ kind: "specialists", ids: ["sophie-reg", "jenny-md", "bob-biostats"] }),
@@ -190,9 +215,15 @@ describe("virtual team registry", () => {
 
     const single = buildConsultRoutingPreamble({ kind: "specialists", ids: ["bob-biostats"] })
     expect(single).toContain("Requested specialist: Bob (bob-biostats)")
-    expect(single).toContain('subagent_type "bob-biostats"')
-    expect(single).toContain("Delegate directly to the exact requested specialist")
+    expect(single).toContain("You are Bob (bob-biostats)")
+    expect(single).not.toContain("You are Elena")
+    expect(single).not.toContain("subagent_type")
+    expect(single).toContain("Answer the user directly in your own voice")
     expect(single).toContain("Send to Agent")
+
+    const utility = buildConsultRoutingPreamble({ kind: "specialists", ids: ["ectd-publisher"] })
+    expect(utility).toContain("You are Elena (director), Project Director")
+    expect(utility).toContain('subagent_type "ectd-publisher"')
 
     const multi = buildConsultRoutingPreamble({
       kind: "specialists",

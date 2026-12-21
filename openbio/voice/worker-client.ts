@@ -16,6 +16,7 @@ export type VoiceStatus = {
   available: boolean;
   stt_ready: boolean;
   tts_ready: boolean;
+  tts_engine: string;
   stt_model: string;
   tts_model: string;
   voices_count: number;
@@ -160,10 +161,22 @@ export class VoiceWorkerClient {
     if (!fs.existsSync(MODELS_DIR)) {
       missing.push(`missing ${MODELS_DIR}`);
     } else {
+      const engine = (process.env.OPENBIO_TTS_ENGINE || "piper").trim().toLowerCase();
+      const ttsFiles =
+        engine === "kokoro"
+          ? [
+              path.join(MODELS_DIR, "kokoro", "kokoro-v1.0.int8.onnx"),
+              path.join(MODELS_DIR, "kokoro", "voices-v1.0.bin"),
+            ]
+          : [
+              path.join(MODELS_DIR, "piper", "en_US-lessac-medium.onnx"),
+              path.join(MODELS_DIR, "piper", "en_US-lessac-medium.onnx.json"),
+            ];
       for (const file of [
-        path.join(MODELS_DIR, "kokoro", "kokoro-v1.0.int8.onnx"),
-        path.join(MODELS_DIR, "kokoro", "voices-v1.0.bin"),
+        ...ttsFiles,
         path.join(MODELS_DIR, "whisper", "model.bin"),
+        path.join(MODELS_DIR, "whisper", "config.json"),
+        path.join(MODELS_DIR, "whisper", "tokenizer.json"),
       ]) {
         if (!fs.existsSync(file)) missing.push(`missing ${file}`);
       }
@@ -417,8 +430,9 @@ export class VoiceWorkerClient {
         available: false,
         stt_ready: false,
         tts_ready: false,
+        tts_engine: "piper",
         stt_model: "base.en",
-        tts_model: "kokoro-v1.0.int8.onnx",
+        tts_model: "en_US-lessac-medium.onnx",
         voices_count: 0,
         mapped_agents: [],
         missing: [unavailable],
@@ -450,9 +464,10 @@ export class VoiceWorkerClient {
           available,
           stt_ready: sttReady,
           tts_ready: ttsReady,
+          tts_engine: typeof response.tts_engine === "string" ? response.tts_engine : "piper",
           stt_model: typeof response.stt_model === "string" ? response.stt_model : "base.en",
           tts_model:
-            typeof response.tts_model === "string" ? response.tts_model : "kokoro-v1.0.int8.onnx",
+            typeof response.tts_model === "string" ? response.tts_model : "en_US-lessac-medium.onnx",
           voices_count: numberValue(response.voices_count),
           mapped_agents: mappedAgents,
           missing,
@@ -466,8 +481,9 @@ export class VoiceWorkerClient {
         available: false,
         stt_ready: false,
         tts_ready: false,
+        tts_engine: "piper",
         stt_model: "base.en",
-        tts_model: "kokoro-v1.0.int8.onnx",
+        tts_model: "en_US-lessac-medium.onnx",
         voices_count: 0,
         mapped_agents: [],
         missing: [reason],

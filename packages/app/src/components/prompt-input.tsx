@@ -80,6 +80,7 @@ import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
+import { useOpenBioMode } from "@/openbio/pair"
 import { showToast } from "@/utils/toast"
 import { ImagePreview } from "@opencode-ai/ui/image-preview"
 import type { ReferenceInfo } from "@opencode-ai/sdk/v2/client"
@@ -117,6 +118,7 @@ const EXAMPLES = [
 
 export const PromptInput: Component<PromptInputProps> = (props) => {
   const sdk = useSDK()
+  const openbio = useOpenBioMode()
 
   const sync = useSync()
   const files = useFile()
@@ -1645,7 +1647,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </TooltipKeybind>
               <span class="openbio-voice-composer-controls">
                 <VoiceBriefButton disabled={store.mode !== "normal"} onTranscript={appendTranscript} />
-                <VoiceAutoSpeakButton />
+                <Show when={openbio.mode() === "plan" || openbio.mode() === "chat"}>
+                  <VoiceAutoSpeakButton />
+                </Show>
               </span>
             </div>
           </div>

@@ -18,6 +18,7 @@ PW_FILE="$WS/.openbio-password"
 API="http://127.0.0.1:4444"
 
 VT_IDS='["director","sophie-reg","jenny-md","bob-biostats","marcus-cmc","hannah-clinpharm","anders-nonclinical","claire-writer","nadia-qa","victor-redteam","ectd-publisher"]'
+REGISTRY_IDS='["director","sophie-reg","jenny-md","bob-biostats","marcus-cmc","hannah-clinpharm","anders-nonclinical","claire-writer","nadia-qa","victor-redteam","ectd-publisher","chat"]'
 SPEECH_TEXT="The regulatory strategy for the clinical protocol requires a robust biostatistical analysis plan."
 
 mkdir -p "$WS"
@@ -153,7 +154,7 @@ fi
 # Row 2: voice status route.
 code=$(curl -s --max-time 20 --noproxy '*' -u "opencode:$PW" \
   -o "$TMP/status.json" -w "%{http_code}" "$API/api/openbio/voice/status" 2>/dev/null || true)
-row2_reason=$(python3 - "$TMP/status.json" "$code" "$VT_IDS" <<'PY'
+row2_reason=$(python3 - "$TMP/status.json" "$code" "$REGISTRY_IDS" <<'PY'
 import json
 import sys
 
@@ -176,6 +177,8 @@ if data.get("available") is not True:
     errors.append(f"available={data.get('available')!r}")
 if data.get("stt_ready") is not True or data.get("tts_ready") is not True:
     errors.append(f"ready stt={data.get('stt_ready')!r} tts={data.get('tts_ready')!r}")
+if data.get("tts_engine") != "piper":
+    errors.append(f"tts_engine={data.get('tts_engine')!r}, expected piper")
 if data.get("max_upload_bytes") != 150 * 1024 * 1024:
     errors.append(f"max_upload_bytes={data.get('max_upload_bytes')!r}")
 if data.get("max_speak_chars") != 4000:
@@ -198,18 +201,18 @@ for entry in voices:
         ids.append(entry["id"])
     if isinstance(entry.get("voice"), str):
         voice_ids.append(entry["voice"])
-if len(voices) != 11 or sorted(ids) != sorted(expected_ids):
+if len(voices) != 12 or sorted(ids) != sorted(expected_ids):
     errors.append(f"voices count/IDs mismatch: {len(voices)} {sorted(ids)}")
-if len(set(voice_ids)) != 11:
-    errors.append(f"expected 11 unique voices, got {len(set(voice_ids))}")
+if len(set(voice_ids)) != 12:
+    errors.append(f"expected 12 unique voices (11 agents + chat), got {len(set(voice_ids))}")
 
 print("; ".join(errors[:6]) if errors else "ok")
 PY
 )
 if [ "$row2_reason" = "ok" ]; then
-  pass "voice status route: GET /api/openbio/voice/status returns 200 with ok/available/ready true, limits, and all 11 mapped agents"
+  pass "voice status route: GET /api/openbio/voice/status returns 200 with ok/available/ready true, tts_engine=piper, limits, and all 11 mapped agents + chat"
 else
-  fail "voice status route: GET /api/openbio/voice/status returns 200 with ok/available/ready true, limits, and all 11 mapped agents (${row2_reason:-no result})"
+  fail "voice status route: GET /api/openbio/voice/status returns 200 with ok/available/ready true, tts_engine=piper, limits, and all 11 mapped agents + chat (${row2_reason:-no result})"
 fi
 
 # Row 3: same-origin / CSRF guard.
@@ -317,8 +320,8 @@ def inspect_wav(path, label):
         errors.append(f"{label}: invalid WAV ({error})")
         return None, 0.0
     duration = frames / float(sample_rate) if sample_rate else 0.0
-    if sample_rate != 24000:
-        errors.append(f"{label}: sample rate {sample_rate} != 24000")
+    if sample_rate != 22050:
+        errors.append(f"{label}: sample rate {sample_rate} != 22050")
     if duration <= 1.0:
         errors.append(f"{label}: duration {duration:.2f}s <= 1s")
     if not data:
@@ -367,14 +370,22 @@ sophie_headers = read_headers(sophie_headers_path)
 replay_headers = read_headers(replay_headers_path)
 
 dir_duration, dir_elapsed = validate_headers(
-    director_headers, "director", director_code, "director", "af_heart", "miss"
+    director_headers, "director", director_code, "director", "en_US-lessac-medium", "miss"
 )
 sophie_duration, sophie_elapsed = validate_headers(
-    sophie_headers, "sophie-reg", sophie_code, "sophie-reg", "bf_emma", "miss"
+    sophie_headers, "sophie-reg", sophie_code, "sophie-reg", "en_GB-alba-medium", "miss"
 )
 validate_headers(
-    replay_headers, "director-replay", replay_code, "director", "af_heart", "hit"
+    replay_headers, "director-replay", replay_code, "director", "en_US-lessac-medium", "hit"
 )
+for label, elapsed, duration in (
+    ("director", dir_elapsed, dir_duration),
+    ("sophie-reg", sophie_elapsed, sophie_duration),
+):
+    if duration > 0:
+        rtf = elapsed / duration
+        if rtf >= 0.8:
+            errors.append(f"{label}: RTF {rtf:.2f} >= 0.8 (expected faster-than-real-time Piper)")
 
 dir_hash, dir_wav_duration = inspect_wav(director_wav, "director")
 sophie_hash, sophie_wav_duration = inspect_wav(sophie_wav, "sophie-reg")
@@ -396,7 +407,7 @@ if errors:
     print("FAIL|" + "; ".join(errors[:6]))
 else:
     print(
-        "OK|director=af_heart elapsed=%ss rtf=%.2f dur=%.2fs; sophie-reg=bf_emma elapsed=%ss rtf=%.2f dur=%.2fs; distinct WAV hashes; replay cache=hit in %.1fms with identical bytes"
+        "OK|Piper director=en_US-lessac-medium elapsed=%ss rtf=%.2f dur=%.2fs; sophie-reg=en_GB-alba-medium elapsed=%ss rtf=%.2f dur=%.2fs; distinct 22.05 kHz WAV hashes; replay cache=hit in %.1fms with identical bytes"
         % (
             dir_elapsed,
             dir_elapsed / dir_duration if dir_duration else 0.0,
@@ -410,9 +421,9 @@ else:
 PY
 )
 if [ "${row4_reason#OK|}" != "$row4_reason" ]; then
-  pass "offline TTS + distinct voices + replay cache: director and sophie-reg return different audio/wav on miss; exact replay is identical with cache=hit <200ms (${row4_reason#OK|})"
+  pass "offline Piper TTS + distinct voices + replay cache: director and sophie-reg return different 22.05 kHz audio/wav on miss with RTF < 0.8; exact replay is identical with cache=hit <200ms (${row4_reason#OK|})"
 else
-  fail "offline TTS + distinct voices + replay cache: director and sophie-reg return different audio/wav on miss; exact replay is identical with cache=hit <200ms (${row4_reason#FAIL|})"
+  fail "offline Piper TTS + distinct voices + replay cache: director and sophie-reg return different 22.05 kHz audio/wav on miss with RTF < 0.8; exact replay is identical with cache=hit <200ms (${row4_reason#FAIL|})"
 fi
 
 # Row 5: offline STT via HTTP for WAV and Zoom-style M4A.

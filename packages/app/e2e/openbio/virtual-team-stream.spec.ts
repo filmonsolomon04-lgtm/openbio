@@ -17,15 +17,15 @@ const AGENTS = [
   { name: "plan", mode: "primary", native: false, model },
   { name: "chat", mode: "primary", native: false, model },
   { name: "director", description: "Elena · Project Director", mode: "all", native: false, model },
-  { name: "sophie-reg", mode: "subagent", native: false, model },
-  { name: "jenny-md", mode: "subagent", native: false, model },
-  { name: "bob-biostats", mode: "subagent", native: false, model },
-  { name: "marcus-cmc", mode: "subagent", native: false, model },
-  { name: "hannah-clinpharm", mode: "subagent", native: false, model },
-  { name: "anders-nonclinical", mode: "subagent", native: false, model },
-  { name: "claire-writer", mode: "subagent", native: false, model },
-  { name: "nadia-qa", mode: "subagent", native: false, model },
-  { name: "victor-redteam", mode: "subagent", native: false, model },
+  { name: "sophie-reg", mode: "all", native: false, model },
+  { name: "jenny-md", mode: "all", native: false, model },
+  { name: "bob-biostats", mode: "all", native: false, model },
+  { name: "marcus-cmc", mode: "all", native: false, model },
+  { name: "hannah-clinpharm", mode: "all", native: false, model },
+  { name: "anders-nonclinical", mode: "all", native: false, model },
+  { name: "claire-writer", mode: "all", native: false, model },
+  { name: "nadia-qa", mode: "all", native: false, model },
+  { name: "victor-redteam", mode: "all", native: false, model },
   { name: "ectd-publisher", mode: "subagent", native: false, model },
 ]
 
@@ -58,7 +58,7 @@ function promptText(body: PromptRequest["body"]) {
 
 const rawConsultMessage = `[Virtual Team Consult]
 Requested specialist: Bob (bob-biostats) · Biostatistician.
-You are Elena (director), Project Director. Delegate directly to the exact requested specialist: use the task tool with subagent_type "bob-biostats" (Bob · Biostatistician). Synthesize clearly attributed findings and finish with prioritized recommendations ready for Send to Agent →.
+You are Bob (bob-biostats) · Biostatistician. Answer the user directly in your own voice; do not delegate or rewrap the reply. Start directly with the substantive answer and finish with prioritized recommendations ready for Send to Agent →.
 [/Virtual Team Consult]
 
 Review the Phase 2 SAP endpoints for regulatory adequacy.`
@@ -292,7 +292,8 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       await expect(userBubble).not.toContainText("Requested specialist")
       await expect(page.getByText(/\[Virtual Team Consult\]/)).toHaveCount(0)
       await expect(recipientBadge).toBeVisible()
-      await expect(recipientBadge).toContainText("To Bob · Biostatistician (via Elena)")
+      await expect(recipientBadge).toContainText("To Bob · Biostatistician")
+      await expect(recipientBadge).not.toContainText("via Elena")
       await expect(recipientBadge.locator("[data-openbio-avatar='bob-biostats'] svg")).toBeVisible()
 
       // Elena's assistant message has an attributed editorial header and Send to Agent handoff.
@@ -317,7 +318,7 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       await expect(sendToAgent).toHaveText("Send to Agent →")
       await expect(page.locator('[data-action="openbio-review-in-plan"]')).toHaveCount(0)
 
-      // Sending a follow-up to director keeps the toggle on Plan, never Agent.
+      // Sending a follow-up to direct specialist Bob keeps the toggle on Plan, never Agent.
       const editor = composer.locator('[data-component="prompt-input"][contenteditable="true"]')
       await editor.fill("Follow up on the SAP review")
       const followupRequest = page.waitForRequest((candidate) => {
@@ -326,7 +327,9 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       })
       await composer.locator('[data-action="prompt-submit"]').click()
       const followupBody = (await followupRequest).postDataJSON() as PromptRequest["body"]
-      expect(followupBody.agent).toBe("director")
+      expect(followupBody.agent).toBe("bob-biostats")
+      expect(promptText(followupBody)).toContain("You are Bob")
+      expect(promptText(followupBody)).not.toContain("You are Elena")
       await expect(planMode).toHaveAttribute("aria-pressed", "true")
       await expect(agentMode).toHaveAttribute("aria-pressed", "false")
       await expect(sendToAgent).toBeVisible()

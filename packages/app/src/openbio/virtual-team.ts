@@ -172,6 +172,28 @@ export function isPlanFamilyAgent(agent?: string): boolean {
   return agent === "plan" || isVirtualTeamId(agent)
 }
 
+// User-facing specialists (mode "all") can be addressed directly. The utility
+// eCTD publisher remains a subagent and is coordinated through Elena.
+export function isDirectConsultSpecialist(id: string): boolean {
+  return isVirtualTeamId(id) && id !== "director" && id !== "ectd-publisher"
+}
+
+export function directConsultAgentId(consult: VirtualTeamConsult | null | undefined): VirtualTeamId | undefined {
+  const normalized = normalizeConsult(consult)
+  if (!normalized || normalized.kind !== "specialists") return undefined
+  if (normalized.ids.length !== 1) return undefined
+  const [id] = normalized.ids
+  return id && isDirectConsultSpecialist(id) ? id : undefined
+}
+
+export function consultRoutingAgent(consult: VirtualTeamConsult | null | undefined): VirtualTeamId | undefined {
+  const normalized = normalizeConsult(consult)
+  if (!normalized) return undefined
+  const direct = directConsultAgentId(normalized)
+  if (direct) return direct
+  return "director"
+}
+
 export function getVirtualTeamMember(id: string): VirtualTeamMember | undefined {
   return memberMap.get(id)
 }
@@ -220,7 +242,8 @@ export function formatConsultChipLabel(consult: VirtualTeamConsult | null | unde
   const members = getVirtualTeamMembers(normalized.ids)
   if (members.length === 1) {
     const [member] = members
-    return `Consulting: ${member!.name} · ${member!.title} (via Elena) · read-only`
+    const route = isDirectConsultSpecialist(member!.id) ? "" : " (via Elena)"
+    return `Consulting: ${member!.name} · ${member!.title}${route} · read-only`
   }
   return `Consulting: ${members.map((member) => member.shortName).join(", ")} (via Elena) · read-only`
 }
@@ -232,7 +255,8 @@ export function formatConsultRecipientLabel(consult: VirtualTeamConsult | null |
   const members = getVirtualTeamMembers(normalized.ids)
   if (members.length === 1) {
     const [member] = members
-    return `To ${member!.name} · ${member!.title} (via Elena)`
+    const route = isDirectConsultSpecialist(member!.id) ? "" : " (via Elena)"
+    return `To ${member!.name} · ${member!.title}${route}`
   }
   return `To ${members.map((member) => member.shortName).join(", ")} (via Elena)`
 }
@@ -285,9 +309,15 @@ export function buildConsultRoutingPreamble(consult: VirtualTeamConsult | null |
     if (members.length === 1) {
       const [member] = members
       lines.push(`Requested specialist: ${member!.name} (${member!.id}) · ${member!.title}.`)
-      lines.push(
-        `You are Elena (director), Project Director. Delegate directly to the exact requested specialist: use the task tool with subagent_type "${member!.id}" (${member!.name} · ${member!.title}). Synthesize clearly attributed findings and finish with prioritized recommendations ready for Send to Agent →.`,
-      )
+      if (isDirectConsultSpecialist(member!.id)) {
+        lines.push(
+          `You are ${member!.name} (${member!.id}) · ${member!.title}. Answer the user directly in your own voice; do not delegate or rewrap the reply. Start directly with the substantive answer and finish with prioritized recommendations ready for Send to Agent →.`,
+        )
+      } else {
+        lines.push(
+          `You are Elena (director), Project Director. Delegate directly to the exact requested specialist: use the task tool with subagent_type "${member!.id}" (${member!.name} · ${member!.title}). Synthesize clearly attributed findings and finish with prioritized recommendations ready for Send to Agent →.`,
+        )
+      }
     } else {
       const roster = members
         .map((member) => `${member.name} (${member.id}) · ${member.title}`)

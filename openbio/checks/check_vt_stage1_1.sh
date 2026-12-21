@@ -67,7 +67,11 @@ if bad_model:
     print("wrong model: %s" % ",".join(bad_model))
     raise SystemExit(0)
 
-bad_mode = [name for name in vt if agents[name].get("mode") != ("all" if name == "director" else "subagent")]
+bad_mode = [
+    name
+    for name in vt
+    if agents[name].get("mode") != ("subagent" if name == "ectd-publisher" else "all")
+]
 if bad_mode:
     print("wrong mode: %s" % ",".join(bad_mode))
     raise SystemExit(0)
@@ -171,7 +175,11 @@ if missing:
 if by_name["director"].get("mode") != "all":
     print("director mode=%r" % by_name["director"].get("mode"))
     raise SystemExit(0)
-bad_modes = [name for name in vt[1:] if by_name[name].get("mode") != "subagent"]
+bad_modes = [
+    name
+    for name in vt
+    if by_name[name].get("mode") != ("subagent" if name == "ectd-publisher" else "all")
+]
 if bad_modes:
     print("specialist mode mismatch: %s" % ",".join(bad_modes))
     raise SystemExit(0)

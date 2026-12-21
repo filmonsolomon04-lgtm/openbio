@@ -8,6 +8,8 @@ import { expectAppVisible } from "../utils/waits"
 
 const projectID = "proj_openbio_vt_voice"
 const sessionID = "ses_vt_voice_director"
+const chatSessionID = "ses_vt_voice_chat"
+const agentSessionID = "ses_vt_voice_build"
 const model = { providerID: "mock", modelID: "mock-model" }
 
 const VT_IDS = [
@@ -30,11 +32,24 @@ const AGENTS = [
   { name: "chat", mode: "primary", native: false, model },
   ...VT_IDS.map((name) => ({
     name,
-    mode: name === "director" ? "all" : "subagent",
+    mode: name === "ectd-publisher" ? "subagent" : "all",
     native: false,
     model,
   })),
 ]
+
+type PromptRequest = {
+  body: {
+    agent?: string
+    parts?: Array<{ type?: string; text?: string }>
+  }
+}
+
+function promptText(body: PromptRequest["body"]) {
+  return (body.parts ?? [])
+    .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
+    .join("\n")
+}
 
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({
@@ -79,9 +94,10 @@ const VOICE_STATUS = {
   available: true,
   stt_ready: true,
   tts_ready: true,
+  tts_engine: "piper",
   max_upload_bytes: 150 * 1024 * 1024,
   max_speak_chars: 4000,
-  voices: VT_IDS.map((id) => ({ id, voice: `voice-${id}`, lang: "en-us", label: id })),
+  voices: [...VT_IDS, "chat"].map((id) => ({ id, voice: `voice-${id}`, lang: "en-us", label: id })),
 }
 
 const TRANSCRIPT = {
@@ -158,6 +174,26 @@ const assistantMessage = {
   ],
 }
 
+const chatUserMessage = {
+  info: {
+    id: "msg_vt_voice_chat_user",
+    sessionID: chatSessionID,
+    role: "user",
+    time: { created: Date.now() - 8_000 },
+    agent: "chat",
+    model,
+  },
+  parts: [
+    {
+      id: "prt_vt_voice_chat_user_text",
+      sessionID: chatSessionID,
+      messageID: "msg_vt_voice_chat_user",
+      type: "text",
+      text: "What is a pre-IND meeting?",
+    },
+  ],
+}
+
 test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", () => {
   test("records a local voice briefing and plays single-active specialist/Elena speech with zero external requests", async ({
     page,
@@ -173,8 +209,25 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
         agent: "director",
         time: { created: Date.now() - 10_000, updated: Date.now() - 1_000 },
       },
+      {
+        id: chatSessionID,
+        projectID,
+        directory,
+        title: "Voice chat",
+        agent: "chat",
+        time: { created: Date.now() - 9_000, updated: Date.now() - 1_000 },
+      },
+      {
+        id: agentSessionID,
+        projectID,
+        directory,
+        title: "Voice agent",
+        agent: "build",
+        time: { created: Date.now() - 9_000, updated: Date.now() - 1_000 },
+      },
     ]
     const messages = [userMessage, assistantMessage]
+    const chatMessages = [chatUserMessage]
     const pendingEvents: Array<{ directory: string; payload: Record<string, unknown> }> = []
     let replyCounter = 0
     const speakRequests: Array<{ agentId?: string; text?: string }> = []
@@ -183,17 +236,23 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
     const externalRequests: string[] = []
     const promptRequests: string[] = []
 
-    const pushElenaReply = (text: string) => {
+    const pushAssistantReply = (
+      targetSessionID: string,
+      agent: string,
+      parentID: string,
+      text: string,
+      targetMessages: unknown[],
+    ) => {
       replyCounter += 1
       const messageID = `msg_vt_voice_auto_${Date.now()}_${replyCounter}`
       const assistant = {
         info: {
           id: messageID,
-          sessionID,
-          parentID: userMessage.info.id,
+          sessionID: targetSessionID,
+          parentID,
           role: "assistant",
           time: { created: Date.now() - 500, completed: Date.now() },
-          agent: "director",
+          agent,
           model,
           cost: 0,
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -201,14 +260,14 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
         parts: [
           {
             id: `prt_${messageID}`,
-            sessionID,
+            sessionID: targetSessionID,
             messageID,
             type: "text",
             text,
           },
         ],
       }
-      messages.push(assistant)
+      targetMessages.push(assistant)
       pendingEvents.push(
         {
           directory,
@@ -225,6 +284,12 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
       )
       return messageID
     }
+    const pushElenaReply = (text: string) =>
+      pushAssistantReply(sessionID, "director", userMessage.info.id, text, messages)
+    const pushJennyReply = (text: string) =>
+      pushAssistantReply(sessionID, "jenny-md", userMessage.info.id, text, messages)
+    const pushChatReply = (text: string) =>
+      pushAssistantReply(chatSessionID, "chat", chatUserMessage.info.id, text, chatMessages)
 
     page.on("request", (request) => {
       const url = new URL(request.url())
@@ -269,7 +334,7 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
           default: model,
         },
         sessions,
-        pageMessages: (id) => ({ items: id === sessionID ? messages : [] }),
+        pageMessages: (id) => ({ items: id === sessionID ? messages : id === chatSessionID ? chatMessages : [] }),
         events: () => pendingEvents.splice(0),
         eventRetry: 16,
         fileList: () => [],
@@ -281,14 +346,17 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
         if (url.pathname === "/session" && route.request().method() === "POST") {
           const body = (route.request().postDataJSON() ?? {}) as Record<string, unknown>
           const agent = typeof body.agent === "string" ? body.agent : "build"
-          return json(route, {
-            id: `ses_vt_voice_${agent}`,
+          const id = agent === "chat" ? chatSessionID : agent === "build" ? agentSessionID : sessionID
+          const session = {
+            id,
             projectID,
             directory,
             title: "Voice E2E",
             agent,
             time: { created: Date.now(), updated: Date.now() },
-          })
+          }
+          if (!sessions.some((item) => item.id === id)) sessions.push(session)
+          return json(route, session)
         }
         const prompt = url.pathname.match(/^\/session\/([^/]+)\/prompt_async$/)
         if (prompt && route.request().method() === "POST") return noContent(route)
@@ -411,6 +479,10 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
       const editor = composer.locator('[data-component="prompt-input"][contenteditable="true"]')
       const mic = composer.locator('[data-testid="openbio-voice-mic-btn"]')
       const autoSpeakBtn = composer.locator('[data-testid="openbio-voice-autospeak-btn"]')
+      const modeToggle = page.locator('[data-component="openbio-mode-toggle"]')
+      const teamToggle = page.locator("[data-openbio-team-toggle]")
+      const drawer = page.locator("[data-openbio-team-drawer]")
+      const chip = page.locator("[data-openbio-consult-chip]")
       const elenaListen = page.locator(
         '[data-component="openbio-assistant-header"] [data-testid="openbio-voice-listen-btn"][data-agent-id="director"]',
       )
@@ -424,7 +496,7 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
       await expect(mic).toHaveAttribute("title", "Voice briefing (local offline)")
       await expect(autoSpeakBtn).toBeVisible()
       await expect(autoSpeakBtn).toHaveAttribute("aria-pressed", "true")
-      await expect(autoSpeakBtn).toHaveAttribute("title", "Auto-speak Elena's replies (local offline)")
+      await expect(autoSpeakBtn).toHaveAttribute("title", "Auto-speak replies in Plan and Chat (local offline)")
       await page.waitForTimeout(400)
       expect(speakRequests).toHaveLength(0)
 
@@ -508,7 +580,80 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
       await page.waitForTimeout(500)
       expect(speakRequests).toHaveLength(beforeDisabledReply)
 
-      // 8. Every voice request stayed same-origin and no external requests were made.
+      // 8. Selecting Jenny, MD alone routes directly to jenny-md with a clean consult pill.
+      await expect(mic).toBeVisible()
+      await expect(autoSpeakBtn).toBeVisible()
+      await teamToggle.click()
+      await expect(drawer).toBeVisible()
+      await drawer.locator('[data-openbio-team-card="jenny-md"]').click()
+      await expect(drawer).toBeHidden()
+      await expect(chip).toBeVisible()
+      await expect(chip.locator('[data-slot="openbio-consult-label"]')).toHaveText(
+        "Consulting: Jenny, MD · Clinical & Medical Reviewer · read-only",
+      )
+
+      await editor.fill("Assess the Phase 3 clinical protocol endpoints.")
+      const jennyRequestPromise = page.waitForRequest((candidate) => {
+        const url = new URL(candidate.url())
+        return candidate.method() === "POST" && url.pathname === `/session/${sessionID}/prompt_async`
+      })
+      await composer.locator('[data-action="prompt-submit"]').click()
+      const jennyRequest = await jennyRequestPromise
+      const jennyBody = jennyRequest.postDataJSON() as PromptRequest["body"]
+      expect(jennyBody.agent).toBe("jenny-md")
+      const jennyPrompt = promptText(jennyBody)
+      expect(jennyPrompt).toContain("You are Jenny, MD")
+      expect(jennyPrompt).not.toContain("You are Elena")
+      expect(jennyPrompt).toContain("Assess the Phase 3 clinical protocol endpoints.")
+
+      // Re-enable Auto-speak: a newly completed direct specialist reply auto-speaks in Jenny's voice.
+      await expect(autoSpeakBtn).toHaveAttribute("aria-pressed", "false")
+      await autoSpeakBtn.click()
+      await expect(autoSpeakBtn).toHaveAttribute("aria-pressed", "true")
+      const beforeJennyReply = speakRequests.length
+      pushJennyReply("Jenny clinical note: tighten the Phase 3 eligibility criteria before the pre-IND meeting.")
+      await expect.poll(() => speakRequests.length, { timeout: 10_000 }).toBe(beforeJennyReply + 1)
+      expect(speakRequests.at(-1)?.agentId).toBe("jenny-md")
+      expect(speakRequests.at(-1)?.text).toContain("Jenny clinical note")
+      const jennyHeader = page.locator(
+        '[data-component="openbio-assistant-header"][data-openbio-agent="jenny-md"]',
+      )
+      await expect(jennyHeader).toBeVisible()
+      await expect(jennyHeader).toContainText("Jenny, MD")
+      await expect(jennyHeader).toContainText("Clinical & Medical Reviewer")
+      await expect(
+        jennyHeader.locator('[data-testid="openbio-voice-listen-btn"][data-agent-id="jenny-md"]'),
+      ).toBeVisible()
+
+      // 9. Auto-speak is shown in Plan and Chat, hidden in Agent; Mic stays visible in all 3 modes.
+      await modeToggle.locator('[data-openbio-mode="agent"]').click()
+      await expect(page).toHaveURL(new RegExp(agentSessionID))
+      await expect(modeToggle.locator('[data-openbio-mode="agent"]')).toHaveAttribute("aria-pressed", "true")
+      await expect(autoSpeakBtn).toHaveCount(0)
+      await expect(mic).toBeVisible()
+
+      await modeToggle.locator('[data-openbio-mode="chat"]').click()
+      await expect(page).toHaveURL(new RegExp(chatSessionID))
+      await expect(modeToggle.locator('[data-openbio-mode="chat"]')).toHaveAttribute("aria-pressed", "true")
+      await expect(autoSpeakBtn).toBeVisible()
+      await expect(mic).toBeVisible()
+
+      // 10. A newly completed Chat reply auto-speaks with agentId "chat" and exposes Listen/Stop.
+      const beforeChatReply = speakRequests.length
+      pushChatReply("Chat reply: confirm the pre-IND meeting agenda with the FDA.")
+      await expect.poll(() => speakRequests.length, { timeout: 10_000 }).toBe(beforeChatReply + 1)
+      expect(speakRequests.at(-1)?.agentId).toBe("chat")
+      expect(speakRequests.at(-1)?.text).toContain("Chat reply")
+      const chatListen = page.locator(
+        '[data-component="openbio-chat-voice"] [data-testid="openbio-voice-listen-btn"][data-agent-id="chat"]',
+      )
+      await expect(chatListen).toBeVisible()
+      await expect(chatListen).toHaveAttribute("data-state", "playing")
+      await expect(chatListen).toContainText("Stop")
+      await chatListen.click()
+      await expect(chatListen).toHaveAttribute("data-state", "idle")
+
+      // 11. Every voice request stayed same-origin and no external requests were made.
       const appOrigin = new URL(page.url()).origin
       expect(voiceRequestUrls.length).toBeGreaterThan(0)
       for (const url of voiceRequestUrls) {

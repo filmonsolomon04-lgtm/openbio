@@ -23,15 +23,15 @@ const AGENTS = [
   },
   { name: "chat", description: "Plain AI chat, no tools", mode: "primary", native: false, model },
   { name: "director", description: "Elena · Project Director", mode: "all", native: false, model },
-  { name: "sophie-reg", description: "Sophie · Regulatory Affairs", mode: "subagent", native: false, model },
-  { name: "jenny-md", description: "Jenny, MD · Clinical & Medical Reviewer", mode: "subagent", native: false, model },
-  { name: "bob-biostats", description: "Bob · Biostatistician", mode: "subagent", native: false, model },
-  { name: "marcus-cmc", description: "Marcus · CMC & Biopharm", mode: "subagent", native: false, model },
-  { name: "hannah-clinpharm", description: "Hannah · Clinical Pharmacology", mode: "subagent", native: false, model },
-  { name: "anders-nonclinical", description: "Anders · Nonclinical", mode: "subagent", native: false, model },
-  { name: "claire-writer", description: "Claire · Medical Writer", mode: "subagent", native: false, model },
-  { name: "nadia-qa", description: "Nadia · QA / QC Verifier", mode: "subagent", native: false, model },
-  { name: "victor-redteam", description: "Victor · Red Team / Mock FDA", mode: "subagent", native: false, model },
+  { name: "sophie-reg", description: "Sophie · Regulatory Affairs", mode: "all", native: false, model },
+  { name: "jenny-md", description: "Jenny, MD · Clinical & Medical Reviewer", mode: "all", native: false, model },
+  { name: "bob-biostats", description: "Bob · Biostatistician", mode: "all", native: false, model },
+  { name: "marcus-cmc", description: "Marcus · CMC & Biopharm", mode: "all", native: false, model },
+  { name: "hannah-clinpharm", description: "Hannah · Clinical Pharmacology", mode: "all", native: false, model },
+  { name: "anders-nonclinical", description: "Anders · Nonclinical", mode: "all", native: false, model },
+  { name: "claire-writer", description: "Claire · Medical Writer", mode: "all", native: false, model },
+  { name: "nadia-qa", description: "Nadia · QA / QC Verifier", mode: "all", native: false, model },
+  { name: "victor-redteam", description: "Victor · Red Team / Mock FDA", mode: "all", native: false, model },
   { name: "ectd-publisher", description: "eCTD Publisher · Publishing & Layout", mode: "subagent", native: false, model },
 ]
 
@@ -75,7 +75,7 @@ async function submitPrompt(page: Page, sessionID: string, text: string) {
 }
 
 test.describe("OpenBio Virtual Team drawer and consult routing", () => {
-  test("renders local portraits, routes single/multi consults through director, and keeps Chat isolated", async ({
+  test("renders local portraits, routes single specialist directly, routes multi consults via Elena, and keeps Chat isolated", async ({
     page,
   }) => {
     test.setTimeout(240_000)
@@ -258,7 +258,7 @@ test.describe("OpenBio Virtual Team drawer and consult routing", () => {
       await expect(drawer).toBeHidden()
       await expect(teamToggle).toHaveAttribute("aria-expanded", "false")
 
-      // 1-on-1 consult: starting in Agent, clicking Bob switches to Plan and routes via director.
+      // 1-on-1 consult: starting in Agent, clicking Bob switches to Plan and routes directly to Bob.
       await teamToggle.click()
       await expect(drawer).toBeVisible()
       const planCreate = page.waitForRequest(
@@ -272,14 +272,16 @@ test.describe("OpenBio Virtual Team drawer and consult routing", () => {
       await expect(modeToggle.locator('[data-openbio-mode="plan"]')).toHaveAttribute("aria-pressed", "true")
       await expect(chip).toBeVisible()
       await expect(chip.locator('[data-slot="openbio-consult-label"]')).toHaveText(
-        "Consulting: Bob · Biostatistician (via Elena) · read-only",
+        "Consulting: Bob · Biostatistician · read-only",
       )
       await expect(chip.locator("[data-openbio-avatar='bob-biostats']")).toBeVisible()
 
       const singleRequest = await submitPrompt(page, planSessionID, "Review the statistical analysis plan")
       const singleBody = (await singleRequest).postDataJSON() as PromptRequest["body"]
-      expect(singleBody.agent).toBe("director")
+      expect(singleBody.agent).toBe("bob-biostats")
       expect(promptText(singleBody)).toContain("bob-biostats")
+      expect(promptText(singleBody)).toContain("You are Bob")
+      expect(promptText(singleBody)).not.toContain("You are Elena")
       expect(promptText(singleBody)).toContain("Review the statistical analysis plan")
       expect(created.some((item) => item.sessionID === planSessionID && item.body.agent === "plan")).toBe(true)
 
@@ -293,9 +295,14 @@ test.describe("OpenBio Virtual Team drawer and consult routing", () => {
       await drawer.locator('[data-action="openbio-consult-selected"]').click()
       await expect(drawer).toBeHidden()
       await expect(chip.locator('[data-slot="openbio-consult-label"]')).toHaveText(
-        "Consulting: Jenny, MD · Clinical & Medical Reviewer (via Elena) · read-only",
+        "Consulting: Jenny, MD · Clinical & Medical Reviewer · read-only",
       )
       await expect(chip.locator("[data-openbio-avatar='jenny-md']")).toBeVisible()
+      const jennyRequest = await submitPrompt(page, planSessionID, "Review the Phase 3 clinical protocol endpoints")
+      const jennyBody = (await jennyRequest).postDataJSON() as PromptRequest["body"]
+      expect(jennyBody.agent).toBe("jenny-md")
+      expect(promptText(jennyBody)).toContain("You are Jenny, MD")
+      expect(promptText(jennyBody)).not.toContain("You are Elena")
 
       // Multi-select consult: Sophie, Jenny MD, and Bob convene via Elena.
       await teamToggle.click()

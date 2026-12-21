@@ -1,5 +1,6 @@
 faster-whisper==1.2.1
 kokoro-onnx==0.6.1
+piper-tts==1.9.2
 soundfile==0.14.0
 numpy==2.5.5
 # faster-whisper 1.2.1 passes metadata_errors to av.open(); the bundled-FFmpeg

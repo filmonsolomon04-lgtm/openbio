@@ -27,7 +27,7 @@ import { useSync } from "@/context/sync"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { useOpenBioPair, type OpenBioPairController } from "@/openbio/pair"
 import { applyPromptPrefill, promptPrefillRevision } from "@/openbio/handoff"
-import { buildConsultRoutingPreamble } from "@/openbio/virtual-team"
+import { buildConsultRoutingPreamble, consultRoutingAgent } from "@/openbio/virtual-team"
 import {
   clearConsult,
   consumePromptFocus,
@@ -103,7 +103,9 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
         leadingControl={
           <span class="openbio-voice-composer-controls">
             <VoiceBriefButton onTranscript={appendTranscript} />
-            <VoiceAutoSpeakButton />
+            <Show when={mode() === "plan" || mode() === "chat"}>
+              <VoiceAutoSpeakButton />
+            </Show>
           </span>
         }
         modelControl={
@@ -289,7 +291,7 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
           ...current,
         ],
         text: `${prefix}${text}`,
-        agent: "director",
+        agent: consultRoutingAgent(consult) ?? "director",
       }
     },
   })

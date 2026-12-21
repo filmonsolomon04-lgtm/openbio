@@ -1,4 +1,5 @@
 import { createStore } from "solid-js/store"
+import { isVirtualTeamAgent } from "./virtual-team"
 import {
   cleanTextForSpeech,
   fetchSpeechAudio,
@@ -12,6 +13,14 @@ export type PlaybackPhase = "idle" | "loading" | "playing"
 
 export const AUTO_SPEAK_STORAGE_KEY = "openbio.voice.autoSpeak"
 export const AUTO_SPEAK_BLOCKED_NOTICE = "Auto-speak was blocked by the browser — click Listen to play."
+
+export type AutoSpeakMode = "agent" | "plan" | "chat"
+
+export function autoSpeakAgentIdFor(mode: AutoSpeakMode, agent?: string): string | undefined {
+  if (mode === "plan") return isVirtualTeamAgent(agent) ? agent : undefined
+  if (mode === "chat") return agent === "chat" ? "chat" : undefined
+  return undefined
+}
 
 export type VoiceState = {
   status: VoiceStatus | null

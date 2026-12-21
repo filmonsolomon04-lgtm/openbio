@@ -14,8 +14,10 @@ VENV_PY="$VOICE/.venv/bin/python"
 ENGINE="$VOICE/engine.py"
 VOICES_JSON="$VOICE/voices.json"
 KOKORO_VOICES="$VOICE/models/kokoro/voices-v1.0.bin"
+PIPER_DIR="$VOICE/models/piper"
 
 VT_IDS='["director","sophie-reg","jenny-md","bob-biostats","marcus-cmc","hannah-clinpharm","anders-nonclinical","claire-writer","nadia-qa","victor-redteam","ectd-publisher"]'
+REGISTRY_IDS='["director","sophie-reg","jenny-md","bob-biostats","marcus-cmc","hannah-clinpharm","anders-nonclinical","claire-writer","nadia-qa","victor-redteam","ectd-publisher","chat"]'
 SPEECH_TEXT="The regulatory strategy for the Phase 3 clinical protocol requires a pre-IND meeting and a robust biostatistical analysis plan."
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/vt2_1-check.XXXXXX")"
@@ -95,15 +97,15 @@ else
   fail "repo-local isolation: .venv and models under openbio/voice; runtime artifacts ignored/untracked; TOUCHED.md and packages/ untouched (${row1_reason:-no result})"
 fi
 
-# Row 2: registry and 11 distinct English voices present in voices-v1.0.bin.
+# Row 2: Piper default registry, 11 distinct Piper voices + chat, and Kokoro fallback metadata.
 if run_offline "$VENV_PY" "$ENGINE" status >"$TMP/status.json" 2>"$TMP/status.err"; then
-  row2_reason=$("$VENV_PY" - "$TMP/status.json" "$VOICES_JSON" "$KOKORO_VOICES" "$VT_IDS" <<'PY'
+  row2_reason=$("$VENV_PY" - "$TMP/status.json" "$VOICES_JSON" "$KOKORO_VOICES" "$REGISTRY_IDS" "$PIPER_DIR" <<'PY'
 import json
 import sys
 
 import numpy as np
 
-status_path, registry_path, voices_path, vt_ids_json = sys.argv[1:5]
+status_path, registry_path, voices_path, vt_ids_json, piper_dir = sys.argv[1:6]
 expected_agents = json.loads(vt_ids_json)
 errors = []
 
@@ -118,6 +120,10 @@ if status.get("ok") is not True:
     errors.append(f"status ok={status.get('ok')!r} missing={status.get('missing')!r}")
 if status.get("stt_ready") is not True or status.get("tts_ready") is not True:
     errors.append(f"readiness stt={status.get('stt_ready')!r} tts={status.get('tts_ready')!r}")
+if status.get("tts_engine") != "piper":
+    errors.append(f"status tts_engine={status.get('tts_engine')!r}, expected piper")
+if status.get("tts_model") != "en_US-lessac-medium.onnx":
+    errors.append(f"status tts_model={status.get('tts_model')!r}")
 if sorted(status.get("mapped_agents") or []) != sorted(expected_agents):
     errors.append(f"status mapped_agents mismatch: {status.get('mapped_agents')!r}")
 if not isinstance(status.get("voices_count"), int) or status.get("voices_count", 0) < 11:
@@ -147,12 +153,14 @@ if sorted(registry.keys()) != sorted(expected_agents):
     errors.append(f"registry agent mismatch missing={missing} extra={extra}")
 
 voices = []
+kokoro_voices = []
+piper_keys = []
 for agent in expected_agents:
     entry = registry.get(agent)
     if not isinstance(entry, dict):
         errors.append(f"{agent}: missing entry")
         continue
-    for field in ("voice", "lang", "speed", "label"):
+    for field in ("voice", "lang", "speed", "label", "kokoro", "piper"):
         if field not in entry:
             errors.append(f"{agent}: missing {field}")
     voice = entry.get("voice")
@@ -172,23 +180,62 @@ for agent in expected_agents:
         errors.append(f"{agent}: voice {voice} absent from voices-v1.0.bin")
     voices.append(voice)
 
-if len(voices) != 11 or len(set(voices)) != 11:
-    errors.append(f"expected 11 unique voices, got {len(voices)} mapped / {len(set(voices))} unique")
+    kokoro = entry.get("kokoro")
+    if not isinstance(kokoro, dict):
+        errors.append(f"{agent}: invalid kokoro metadata")
+    else:
+        kvoice = kokoro.get("voice")
+        klang = kokoro.get("lang")
+        kspeed = kokoro.get("speed")
+        if kvoice != voice or klang != lang or kspeed != speed:
+            errors.append(f"{agent}: kokoro metadata mismatch")
+        if not isinstance(kvoice, str) or kvoice not in available:
+            errors.append(f"{agent}: kokoro voice {kvoice!r} absent from voices-v1.0.bin")
+        if isinstance(kvoice, str):
+            kokoro_voices.append(kvoice)
+
+    piper = entry.get("piper")
+    if not isinstance(piper, dict):
+        errors.append(f"{agent}: invalid piper metadata")
+    else:
+        model = piper.get("model")
+        speaker_id = piper.get("speaker_id")
+        if not isinstance(model, str) or not model.endswith(".onnx"):
+            errors.append(f"{agent}: invalid piper model {model!r}")
+        else:
+            model_path = f"{piper_dir}/{model}"
+            config_path = f"{model_path}.json"
+            import os
+
+            if not os.path.isfile(model_path) or os.path.getsize(model_path) <= 0:
+                errors.append(f"{agent}: missing piper model {model}")
+            if not os.path.isfile(config_path) or os.path.getsize(config_path) <= 0:
+                errors.append(f"{agent}: missing piper config {model}.json")
+            if agent != "chat":
+                piper_keys.append((model, speaker_id))
+
+if len(voices) != 12 or len(set(voices)) != 12:
+    errors.append(f"expected 12 unique Kokoro voices (11 agents + chat), got {len(voices)} mapped / {len(set(voices))} unique")
+if len(kokoro_voices) != 12 or len(set(kokoro_voices)) != 12:
+    errors.append(f"expected 12 unique Kokoro metadata voices, got {len(kokoro_voices)} / {len(set(kokoro_voices))}")
+if len(piper_keys) != 11 or len(set(piper_keys)) != 11:
+    errors.append(f"expected 11 unique Piper agent voices, got {len(piper_keys)} / {len(set(piper_keys))}")
 
 if errors:
     print("; ".join(errors[:6]))
 else:
-    print(f"ok|{len(registry)} agents -> {len(set(voices))} unique voices; {len(available)} voices available in voices-v1.0.bin")
+    print(f"ok|{len(registry)} registry entries (11 agents + chat) -> {len(set(voices))} unique Kokoro metadata voices and {len(set(piper_keys))} unique Piper agent voices; {len(available)} Kokoro voices in voices-v1.0.bin")
 PY
   )
   if [ "${row2_reason#ok|}" != "$row2_reason" ]; then
-    pass "voice registry: status ok, all 11 Virtual Team agent IDs mapped to 11 unique English Kokoro voices present in voices-v1.0.bin (${row2_reason#ok|})"
+    pass "voice registry: status ok default Piper, all 11 agents + chat mapped with Piper metadata and 12 unique Kokoro voices present in voices-v1.0.bin (${row2_reason#ok|})"
   else
-    fail "voice registry: status ok, all 11 Virtual Team agent IDs mapped to 11 unique English Kokoro voices present in voices-v1.0.bin (${row2_reason:-no result})"
+    fail "voice registry: status ok default Piper, all 11 agents + chat mapped with Piper metadata and 12 unique Kokoro voices present in voices-v1.0.bin (${row2_reason:-no result})"
   fi
 else
-  fail "voice registry: status ok, all 11 Virtual Team agent IDs mapped to 11 unique English Kokoro voices present in voices-v1.0.bin (status command failed: $(tail -n 1 "$TMP/status.err" 2>/dev/null))"
+  fail "voice registry: status ok default Piper, all 11 agents + chat mapped with Piper metadata and 12 unique Kokoro voices present in voices-v1.0.bin (status command failed: $(tail -n 1 "$TMP/status.err" 2>/dev/null))"
 fi
+
 
 # Row 3: offline TTS for two distinct voices + CPU speed.
 tts_director_ok=0
@@ -235,8 +282,8 @@ def inspect_audio(wav_path, label):
         errors.append(f"{label}: invalid WAV ({error})")
         return None, 0.0
     duration = info.frames / float(info.samplerate) if info.samplerate else 0.0
-    if info.samplerate != 24000:
-        errors.append(f"{label}: samplerate={info.samplerate}, expected 24000")
+    if info.samplerate != 22050:
+        errors.append(f"{label}: samplerate={info.samplerate}, expected 22050")
     if duration <= 1.0:
         errors.append(f"{label}: duration {duration:.2f}s <= 1s")
     peak = int(np.max(np.abs(samples))) if samples.size else 0
@@ -252,13 +299,15 @@ if dir_hash and bob_hash and dir_hash == bob_hash:
     errors.append("director and bob-biostats WAV waveforms have identical hashes")
 
 for label, data, expected_agent, expected_voice in (
-    ("director", dir_data, "director", "af_heart"),
-    ("bob-biostats", bob_data, "bob-biostats", "am_michael"),
+    ("director", dir_data, "director", "en_US-lessac-medium"),
+    ("bob-biostats", bob_data, "bob-biostats", "en_US-ryan-medium"),
 ):
     if not isinstance(data, dict):
         continue
     if data.get("ok") is not True:
         errors.append(f"{label}: JSON ok={data.get('ok')!r} error={data.get('error')!r}")
+    if data.get("engine") != "piper":
+        errors.append(f"{label}: engine={data.get('engine')!r}")
     if data.get("agent") != expected_agent:
         errors.append(f"{label}: agent={data.get('agent')!r}")
     if data.get("voice") != expected_voice:
@@ -267,6 +316,8 @@ for label, data, expected_agent, expected_voice in (
         errors.append(f"{label}: invalid elapsed_sec")
     if not isinstance(data.get("rtf"), (int, float)) or data.get("rtf", 0) <= 0:
         errors.append(f"{label}: invalid rtf")
+    elif data.get("rtf") >= 0.8:
+        errors.append(f"{label}: rtf={data.get('rtf')} >= 0.8 (expected faster than real-time Piper)")
     if not isinstance(data.get("duration_sec"), (int, float)) or data.get("duration_sec", 0) <= 1.0:
         errors.append(f"{label}: invalid duration_sec")
 
@@ -289,9 +340,9 @@ else:
 PY
 )
 if [ "${row3_reason#OK|}" != "$row3_reason" ]; then
-  pass "offline TTS: 2 distinct voices synthesized valid 24 kHz WAVs with proxies unset/HF_HUB_OFFLINE=1 (${row3_reason#OK|})"
+  pass "offline Piper TTS: 2 distinct voices synthesized valid 22.05 kHz WAVs with RTF < 0.8, proxies unset/HF_HUB_OFFLINE=1 (${row3_reason#OK|})"
 else
-  fail "offline TTS: 2 distinct voices synthesized valid 24 kHz WAVs with proxies unset/HF_HUB_OFFLINE=1 (${row3_reason#FAIL|})"
+  fail "offline Piper TTS: 2 distinct voices synthesized valid 22.05 kHz WAVs with RTF < 0.8, proxies unset/HF_HUB_OFFLINE=1 (${row3_reason#FAIL|})"
 fi
 
 # Row 4: offline STT round-trip on the generated WAV with domain-word accuracy.
@@ -469,7 +520,11 @@ try:
         errors.append(f"ping failed: {ping}")
 
     status = call({"id": 2, "cmd": "status"}, timeout=30.0)
-    if status.get("ok") is not True or len(status.get("mapped_agents") or []) != 11:
+    if (
+        status.get("ok") is not True
+        or len(status.get("mapped_agents") or []) != 12
+        or status.get("tts_engine") != "piper"
+    ):
         errors.append(f"status failed: {status}")
 
     speak_data = call(
@@ -477,12 +532,14 @@ try:
             "id": 3,
             "cmd": "speak",
             "agent": "director",
-            "text": "The clinical protocol is ready for review.",
+            "text": "The regulatory strategy for the Phase 3 clinical protocol requires a pre-IND meeting and a robust biostatistical analysis plan.",
             "out": out_wav,
         }
     )
-    if speak_data.get("ok") is not True:
+    if speak_data.get("ok") is not True or speak_data.get("engine") != "piper":
         errors.append(f"speak failed: {speak_data}")
+    elif not isinstance(speak_data.get("rtf"), (int, float)) or speak_data.get("rtf", 1) >= 0.8:
+        errors.append(f"worker speak rtf={speak_data.get('rtf')!r} not < 0.8")
 
     transcribe_data = call(
         {
@@ -495,7 +552,7 @@ try:
         errors.append(f"transcribe failed: {transcribe_data}")
     else:
         text = str(transcribe_data.get("text") or "").lower()
-        if "clinical" not in text or "protocol" not in text:
+        if "regulatory" not in text or "clinical" not in text or "protocol" not in text:
             errors.append(f"transcribe text missing words: {text!r}")
 
     quit_data = call({"id": 5, "cmd": "quit"}, timeout=30.0)

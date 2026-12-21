@@ -16,7 +16,7 @@ import {
   readConsult,
   setActiveConsultScope,
 } from "./virtual-team-state"
-import { isPlanFamilyAgent } from "./virtual-team"
+import { consultRoutingAgent, isPlanFamilyAgent } from "./virtual-team"
 
 export type OpenBioMode = "agent" | "plan" | "chat"
 
@@ -402,7 +402,12 @@ export function useOpenBioPair(): OpenBioPairController {
   createEffect(() => {
     const selected = mode()
     const consult = selected === "plan" ? readConsult(state.projectID() ?? DEFAULT_CONSULT_SCOPE) : null
-    const wanted = selected === "chat" ? "chat" : selected === "plan" ? (consult ? "director" : "plan") : "build"
+    const wanted =
+      selected === "chat"
+        ? "chat"
+        : selected === "plan"
+          ? (consultRoutingAgent(consult) ?? "plan")
+          : "build"
     const agents = local.agent.list()
     if (!agents.some((agent) => agent.name === wanted)) return
     const current = local.agent.current()?.name

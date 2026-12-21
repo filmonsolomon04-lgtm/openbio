@@ -2445,6 +2445,12 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   gap: 4px;
 }
 
+.openbio-chat-voice-row {
+  display: flex;
+  align-items: center;
+  margin: 2px 0 6px;
+}
+
 .openbio-voice-autospeak-wrap {
   display: inline-flex;
   max-width: 100%;

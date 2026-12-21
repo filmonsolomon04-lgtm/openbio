@@ -13,8 +13,9 @@ usage() {
 Usage: ./openbio/voice/setup_voice.sh [--force]
 
 Creates openbio/voice/.venv from /usr/bin/python3, installs pinned Python
-packages, and downloads the offline Kokoro TTS and faster-whisper STT models
-inside openbio/voice/models/. No system-wide installs or extra ports.
+packages, and downloads the offline Piper + optional Kokoro TTS voices and
+faster-whisper STT models inside openbio/voice/models/. No system-wide installs
+or extra ports.
 EOF
 }
 
@@ -56,6 +57,7 @@ mkdir -p \
   "$VOICE_DIR/.cache/tmp" \
   "$VOICE_DIR/models/hf" \
   "$VOICE_DIR/models/kokoro" \
+  "$VOICE_DIR/models/piper" \
   "$VOICE_DIR/models/whisper"
 
 VENV_DIR="$VOICE_DIR/.venv"
@@ -136,6 +138,30 @@ download_asset \
   "$KOKORO_VOICES" \
   "Kokoro English voices (voices-v1.0.bin)"
 
+# Piper English medium voices from the free MIT-trained rhasspy/piper-voices
+# release on Hugging Face. All binaries + configs stay under models/piper/.
+PIPER_RELEASE_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main/en"
+PIPER_MODELS=(
+  "en_US/lessac/medium/en_US-lessac-medium"
+  "en_GB/alba/medium/en_GB-alba-medium"
+  "en_US/amy/medium/en_US-amy-medium"
+  "en_US/ryan/medium/en_US-ryan-medium"
+  "en_GB/alan/medium/en_GB-alan-medium"
+  "en_GB/northern_english_male/medium/en_GB-northern_english_male-medium"
+  "en_US/libritts_r/medium/en_US-libritts_r-medium"
+)
+for piper_rel in "${PIPER_MODELS[@]}"; do
+  piper_file="${piper_rel##*/}"
+  download_asset \
+    "$PIPER_RELEASE_BASE/$piper_rel.onnx" \
+    "$VOICE_DIR/models/piper/$piper_file.onnx" \
+    "Piper voice model ($piper_file.onnx)"
+  download_asset \
+    "$PIPER_RELEASE_BASE/$piper_rel.onnx.json" \
+    "$VOICE_DIR/models/piper/$piper_file.onnx.json" \
+    "Piper voice config ($piper_file.onnx.json)"
+done
+
 "$VENV_PY" - "$WHISPER_DIR" "$FORCE" <<'PY'
 import shutil
 import sys
@@ -175,27 +201,71 @@ models = voice_dir / "models"
 registry_path = voice_dir / "voices.json"
 voices_bin = models / "kokoro" / "voices-v1.0.bin"
 kokoro_onnx = models / "kokoro" / "kokoro-v1.0.int8.onnx"
+piper_dir = models / "piper"
 whisper_dir = models / "whisper"
 
+required_agents = [
+    "director",
+    "sophie-reg",
+    "jenny-md",
+    "bob-biostats",
+    "marcus-cmc",
+    "hannah-clinpharm",
+    "anders-nonclinical",
+    "claire-writer",
+    "nadia-qa",
+    "victor-redteam",
+    "ectd-publisher",
+]
+
 registry = json.loads(registry_path.read_text(encoding="utf-8"))
+if "chat" not in registry:
+    raise SystemExit("ERROR: registry is missing the chat voice entry")
+for agent in required_agents:
+    if agent not in registry:
+        raise SystemExit(f"ERROR: registry is missing agent {agent}")
+if len(registry) != len(required_agents) + 1:
+    raise SystemExit(f"ERROR: expected 11 agents + chat, got {len(registry)} entries")
+
 with np.load(str(voices_bin), allow_pickle=False) as archive:
     available = set(archive.files)
 
-mapped = [entry["voice"] for entry in registry.values()]
+mapped = [registry[agent]["voice"] for agent in required_agents]
 missing = [voice for voice in mapped if voice not in available]
 duplicates = sorted({voice for voice in mapped if mapped.count(voice) > 1})
 if missing:
-    raise SystemExit(f"ERROR: registry voices missing from voices-v1.0.bin: {', '.join(missing)}")
+    raise SystemExit(f"ERROR: Kokoro voices missing from voices-v1.0.bin: {', '.join(missing)}")
 if duplicates:
-    raise SystemExit(f"ERROR: registry has duplicate voices: {', '.join(duplicates)}")
-if len(registry) != 11 or len(set(mapped)) != 11:
-    raise SystemExit(f"ERROR: expected 11 agents mapped to 11 unique voices, got {len(registry)}/{len(set(mapped))}")
+    raise SystemExit(f"ERROR: registry has duplicate Kokoro voices: {', '.join(duplicates)}")
+if len(set(mapped)) != 11:
+    raise SystemExit(f"ERROR: expected 11 agents mapped to 11 unique Kokoro voices, got {len(set(mapped))}")
+
+piper_voice_keys = []
+piper_models = sorted(
+    {entry["piper"]["model"] for entry in registry.values() if isinstance(entry, dict) and isinstance(entry.get("piper"), dict)}
+)
+for model in piper_models:
+    model_path = piper_dir / model
+    config_path = piper_dir / (model + ".json")
+    if not model_path.is_file() or model_path.stat().st_size <= 0:
+        raise SystemExit(f"ERROR: missing Piper model {model_path}")
+    if not config_path.is_file() or config_path.stat().st_size <= 0:
+        raise SystemExit(f"ERROR: missing Piper config {config_path}")
+for agent in required_agents:
+    piper = registry[agent].get("piper")
+    if not isinstance(piper, dict) or not piper.get("model"):
+        raise SystemExit(f"ERROR: {agent} missing piper metadata")
+    key = (piper.get("model"), piper.get("speaker_id"))
+    if key in piper_voice_keys:
+        raise SystemExit(f"ERROR: duplicate Piper voice mapping for {agent}: {key}")
+    piper_voice_keys.append(key)
 
 print("")
 print("OpenBio voice engine installed (repo-local, offline-ready):")
 for package in (
     "faster-whisper",
     "kokoro-onnx",
+    "piper-tts",
     "soundfile",
     "numpy",
     "onnxruntime",
@@ -211,10 +281,11 @@ for package in (
 
 print("Model paths:")
 print(f"  STT (faster-whisper base.en INT8): {whisper_dir}")
-print(f"  TTS (Kokoro INT8 ONNX):            {kokoro_onnx}")
-print(f"  TTS voices:                        {voices_bin}")
-print(f"  Voices in release file:            {len(available)}")
-print(f"  Registry agents:                   {len(registry)} mapped to {len(set(mapped))} unique voices")
+print(f"  TTS (default Piper medium):        {piper_dir} ({len(piper_models)} models)")
+print(f"  TTS (optional Kokoro INT8 ONNX):   {kokoro_onnx}")
+print(f"  Kokoro voices:                     {voices_bin}")
+print(f"  Voices in Kokoro release file:     {len(available)}")
+print(f"  Registry agents:                   {len(required_agents)} (+ chat) mapped to {len(set(mapped))} unique Kokoro / {len(piper_voice_keys)} unique Piper voices")
 PY
 
 echo "[voice] total disk size: $(du -sh "$VOICE_DIR" | awk '{print $1}') ($VOICE_DIR)"

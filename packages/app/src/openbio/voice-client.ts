@@ -10,6 +10,7 @@ export type VoiceStatus = {
   available: boolean
   stt_ready: boolean
   tts_ready: boolean
+  tts_engine?: string
   max_upload_bytes: number
   max_speak_chars: number
   voices: VoiceAgent[]
@@ -46,6 +47,41 @@ const RECORDER_MIME_TYPES = [
   "audio/ogg;codecs=opus",
   "audio/mp4",
 ] as const
+
+const SPOKEN_EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\uFE0F\u200D\u20E3]/gu
+const SPOKEN_PREAMBLE_FROM_RE =
+  /^from\s+[^()\n]{1,60}\([^()\n]*(?:director|lead|writer|publisher|reviewer|biostatistician|specialist|verifier|affairs|manager|officer|scientist|engineer|team|qa|qc|medical|regulatory|clinical|cmc|nonclinical|pharmacology)[^()\n]*\)[^\n]*$/i
+const SPOKEN_PREAMBLE_WORKSPACE_RE = /^workspace note\s*:[^\n]*$/i
+const SPOKEN_PREAMBLE_READONLY_RE =
+  /^read-only\b[^\n]*(?:nothing was edited|no edits were made|no files were edited|no files were changed)[^\n]*$/i
+
+function isSpokenPreambleLine(line: string): boolean {
+  const stripped = line.trim()
+  if (!stripped) return false
+  return (
+    SPOKEN_PREAMBLE_FROM_RE.test(stripped) ||
+    SPOKEN_PREAMBLE_WORKSPACE_RE.test(stripped) ||
+    SPOKEN_PREAMBLE_READONLY_RE.test(stripped)
+  )
+}
+
+function stripSpokenPreamble(text: string): string {
+  const lines = text.split("\n")
+  let index = 0
+  while (index < lines.length) {
+    const stripped = lines[index]!.trim()
+    if (!stripped) {
+      index++
+      continue
+    }
+    if (isSpokenPreambleLine(stripped)) {
+      index++
+      continue
+    }
+    break
+  }
+  return lines.slice(index).join("\n").trim()
+}
 
 export function cleanTextForSpeech(markdown: string): string {
   if (!markdown) return ""
@@ -90,6 +126,10 @@ export function cleanTextForSpeech(markdown: string): string {
   // Markdown tables and stray decoration.
   text = text.replace(/\|/g, ", ")
   text = text.replace(/[*#`~]+/g, " ")
+
+  // Strip decor/warning emojis and leading metadata boilerplate before flattening lines.
+  text = text.replace(SPOKEN_EMOJI_RE, " ")
+  text = stripSpokenPreamble(text)
 
   // Collapse excess whitespace and spacing around punctuation into spoken prose.
   text = text.replace(/[ \t]+/g, " ")

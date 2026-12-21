@@ -4,6 +4,7 @@ import {
   AUTO_SPEAK_BLOCKED_NOTICE,
   AUTO_SPEAK_STORAGE_KEY,
   autoSpeak,
+  autoSpeakAgentIdFor,
   createAutoSpeakTracker,
   createVoiceController,
   setAutoSpeak,
@@ -39,6 +40,27 @@ describe("voice speech preparation", () => {
     expect(cleaned).not.toContain("const ignored")
     expect(cleaned).not.toContain("---")
     expect(cleaned).not.toMatch(/\s{2,}/)
+  })
+
+  test("cleanTextForSpeech strips leading metadata boilerplate and warning/decor emojis", () => {
+    const input = [
+      "**From Elena (Project Director)** — workspace preamble",
+      "",
+      "Workspace note: no GUARDRAILS.md or skills/ found; read-only; nothing was edited.",
+      "Read-only; nothing was edited.",
+      "",
+      "⚠️ The clinical protocol requires a pre-IND meeting with FDA.",
+    ].join("\n")
+    const cleaned = cleanTextForSpeech(input)
+    expect(cleaned).toBe("The clinical protocol requires a pre-IND meeting with FDA.")
+    expect(cleaned).not.toContain("Workspace note")
+    expect(cleaned).not.toContain("From Elena")
+    expect(cleaned).not.toContain("nothing was edited")
+    expect(cleaned).not.toContain("⚠")
+
+    // Ordinary prose that merely begins with “From …” is preserved.
+    const ordinary = cleanTextForSpeech("From the data (n=120), we conclude the endpoint is met.")
+    expect(ordinary).toContain("From the data (n=120), we conclude")
   })
 
   test("splitSpeechChunks keeps the first chunk short and respects sentence boundaries", () => {
@@ -245,6 +267,21 @@ describe("voice single-active-player controller", () => {
     controller.stopSpeaking()
     expect(controller.state.activeKey).toBeNull()
     expect(controller.state.playbackPhase).toBe("idle")
+  })
+})
+
+describe("voice auto-speak mode and agent mapping", () => {
+  test("enables Plan director/specialist and Chat replies, and suppresses Agent/build", () => {
+    expect(autoSpeakAgentIdFor("plan", "director")).toBe("director")
+    expect(autoSpeakAgentIdFor("plan", "jenny-md")).toBe("jenny-md")
+    expect(autoSpeakAgentIdFor("plan", "sophie-reg")).toBe("sophie-reg")
+    expect(autoSpeakAgentIdFor("plan", "plan")).toBeUndefined()
+    expect(autoSpeakAgentIdFor("plan", "chat")).toBeUndefined()
+    expect(autoSpeakAgentIdFor("chat", "chat")).toBe("chat")
+    expect(autoSpeakAgentIdFor("chat", "director")).toBeUndefined()
+    expect(autoSpeakAgentIdFor("agent", "director")).toBeUndefined()
+    expect(autoSpeakAgentIdFor("agent", "build")).toBeUndefined()
+    expect(autoSpeakAgentIdFor("agent", "chat")).toBeUndefined()
   })
 })
 
