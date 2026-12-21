@@ -1268,4 +1268,8 @@ export const dict = {
   "openbio.meeting.priority.high": "High",
   "openbio.meeting.priority.medium": "Medium",
   "openbio.meeting.priority.low": "Low",
+  "openbio.voice.autoSpeakLabel": "Auto-speak",
+  "openbio.voice.autoSpeakTooltip": "Auto-speak Elena's replies (local offline)",
+  "openbio.voice.autoplayBlocked": "Auto-speak was blocked by the browser — click Listen to play.",
+  "openbio.voice.noticeDismiss": "Dismiss notification",
 }

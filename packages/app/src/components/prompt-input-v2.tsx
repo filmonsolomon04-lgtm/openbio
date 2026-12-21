@@ -37,7 +37,7 @@ import {
   requestPromptFocus,
 } from "@/openbio/virtual-team-state"
 import { OpenBioConsultChip } from "@/openbio/virtual-team-drawer"
-import { VoiceBriefButton } from "@/openbio/voice-brief-button"
+import { VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { MEETING_RECORDING_MARKER } from "@/openbio/meeting-minutes"
 import { showToast } from "@/utils/toast"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@opencode-ai/session-ui/v2/prompt-input"
@@ -100,7 +100,12 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
         variantControlVisible={!props.controller.model.loading}
         attachKeybind={command.keybindParts("file.attach")}
         attachShortcut={command.keybind("file.attach")}
-        leadingControl={<VoiceBriefButton onTranscript={appendTranscript} />}
+        leadingControl={
+          <span class="openbio-voice-composer-controls">
+            <VoiceBriefButton onTranscript={appendTranscript} />
+            <VoiceAutoSpeakButton />
+          </span>
+        }
         modelControl={
           <PromptInputV2ModelControl
             loading={props.controller.model.loading}

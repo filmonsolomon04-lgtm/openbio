@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import { cleanTextForSpeech, splitSpeechChunks } from "./voice-client"
-import { createVoiceController, type SpeechAudioElement } from "./voice-state"
+import {
+  AUTO_SPEAK_BLOCKED_NOTICE,
+  AUTO_SPEAK_STORAGE_KEY,
+  autoSpeak,
+  createAutoSpeakTracker,
+  createVoiceController,
+  setAutoSpeak,
+  type SpeechAudioElement,
+} from "./voice-state"
 
 describe("voice speech preparation", () => {
   test("cleanTextForSpeech strips markdown while preserving regulatory terms", () => {
@@ -237,5 +245,139 @@ describe("voice single-active-player controller", () => {
     controller.stopSpeaking()
     expect(controller.state.activeKey).toBeNull()
     expect(controller.state.playbackPhase).toBe("idle")
+  })
+})
+
+describe("voice auto-speak preference and history guard", () => {
+  test("autoSpeak defaults false, persists to localStorage, and survives storage errors", () => {
+    const previous = (() => {
+      try {
+        return localStorage.getItem(AUTO_SPEAK_STORAGE_KEY)
+      } catch {
+        return null
+      }
+    })()
+    try {
+      try {
+        localStorage.removeItem(AUTO_SPEAK_STORAGE_KEY)
+      } catch {}
+      const first = createVoiceController()
+      expect(first.state.autoSpeak).toBe(false)
+      first.setAutoSpeak(true)
+      expect(first.state.autoSpeak).toBe(true)
+      expect(localStorage.getItem(AUTO_SPEAK_STORAGE_KEY)).toBe("true")
+
+      const second = createVoiceController()
+      expect(second.state.autoSpeak).toBe(true)
+      first.setAutoSpeak(false)
+      expect(localStorage.getItem(AUTO_SPEAK_STORAGE_KEY)).toBe("false")
+
+      const singletonBefore = autoSpeak()
+      setAutoSpeak(!singletonBefore)
+      expect(autoSpeak()).toBe(!singletonBefore)
+      expect(localStorage.getItem(AUTO_SPEAK_STORAGE_KEY)).toBe(String(!singletonBefore))
+      setAutoSpeak(singletonBefore)
+
+      const proto = Object.getPrototypeOf(localStorage)
+      const originalGet = proto.getItem
+      const originalSet = proto.setItem
+      try {
+        proto.getItem = () => {
+          throw new Error("storage blocked")
+        }
+        proto.setItem = () => {
+          throw new Error("storage blocked")
+        }
+        const safe = createVoiceController()
+        expect(safe.state.autoSpeak).toBe(false)
+        expect(() => safe.setAutoSpeak(true)).not.toThrow()
+        expect(safe.state.autoSpeak).toBe(true)
+      } finally {
+        proto.getItem = originalGet
+        proto.setItem = originalSet
+      }
+    } finally {
+      try {
+        if (previous === null) localStorage.removeItem(AUTO_SPEAK_STORAGE_KEY)
+        else localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, previous)
+      } catch {}
+    }
+  })
+
+  test("only newly completed non-empty replies are claimed once; historical messages are skipped", () => {
+    const tracker = createAutoSpeakTracker()
+    tracker.prime("session-1", ["hist-1", "hist-2"])
+
+    expect(
+      tracker.claim({ sessionID: "session-1", messageID: "hist-1", completed: true, text: "Historical reply." }),
+    ).toBe(false)
+    expect(tracker.claim({ sessionID: "session-1", messageID: "new-1", completed: false, text: "Streaming" })).toBe(
+      false,
+    )
+    expect(tracker.claim({ sessionID: "session-1", messageID: "new-1", completed: true, text: "   " })).toBe(false)
+    expect(
+      tracker.claim({ sessionID: "session-1", messageID: "new-1", completed: true, text: "New Elena reply." }),
+    ).toBe(true)
+    expect(tracker.lastSpoken("session-1")).toBe("new-1")
+    expect(
+      tracker.claim({ sessionID: "session-1", messageID: "new-1", completed: true, text: "New Elena reply." }),
+    ).toBe(false)
+    expect(
+      tracker.claim({ sessionID: "session-1", messageID: "new-2", completed: true, text: "Second new reply." }),
+    ).toBe(true)
+    expect(tracker.lastSpoken("session-1")).toBe("new-2")
+
+    // Priming a new session marks its pre-existing messages as historical.
+    tracker.prime("session-2", ["old-a"])
+    expect(tracker.claim({ sessionID: "session-2", messageID: "old-a", completed: true, text: "Old." })).toBe(false)
+    // A reply completed while Auto-speak was OFF is ignored if the toggle is enabled later.
+    tracker.prime("session-3", [])
+    tracker.ignore("session-3", "off-1")
+    expect(tracker.claim({ sessionID: "session-3", messageID: "off-1", completed: true, text: "Missed." })).toBe(false)
+    expect(tracker.claim({ sessionID: "session-3", messageID: "on-1", completed: true, text: "New." })).toBe(true)
+  })
+
+  test("NotAllowedError surfaces a dismissible polite auto-speak notice without crashing", async () => {
+    const controller = createVoiceController({
+      fetchSpeechAudio: async () => new Blob(["audio"], { type: "audio/wav" }),
+      fetchVoiceStatus: async () => ({
+        ok: true,
+        available: true,
+        stt_ready: true,
+        tts_ready: true,
+        max_upload_bytes: 1024,
+        max_speak_chars: 4000,
+        voices: [],
+      }),
+      createAudio: (url) => ({
+        src: url,
+        onended: null,
+        onerror: null,
+        currentTime: 0,
+        play() {
+          const error = new Error("Autoplay blocked")
+          error.name = "NotAllowedError"
+          return Promise.reject(error)
+        },
+        pause() {},
+      }),
+      createObjectURL: () => "blob:blocked",
+      revokeObjectURL: () => {},
+    })
+
+    const run = controller.speakMessage({
+      key: "assistant:msg-new",
+      agentId: "director",
+      text: "The regulatory strategy is ready.",
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await run
+
+    expect(controller.state.activeKey).toBeNull()
+    expect(controller.state.playbackPhase).toBe("idle")
+    expect(controller.state.playbackError).toBe(AUTO_SPEAK_BLOCKED_NOTICE)
+    expect(controller.state.autoplayNotice).toBe(AUTO_SPEAK_BLOCKED_NOTICE)
+    controller.dismissAutoplayNotice()
+    expect(controller.state.autoplayNotice).toBeNull()
   })
 })

@@ -79,7 +79,7 @@ import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
-import { VoiceBriefButton } from "@/openbio/voice-brief-button"
+import { VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { showToast } from "@/utils/toast"
 import { ImagePreview } from "@opencode-ai/ui/image-preview"
 import type { ReferenceInfo } from "@opencode-ai/sdk/v2/client"
@@ -1643,7 +1643,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <Icon name="plus" class="size-4.5" />
                 </Button>
               </TooltipKeybind>
-              <VoiceBriefButton disabled={store.mode !== "normal"} onTranscript={appendTranscript} />
+              <span class="openbio-voice-composer-controls">
+                <VoiceBriefButton disabled={store.mode !== "normal"} onTranscript={appendTranscript} />
+                <VoiceAutoSpeakButton />
+              </span>
             </div>
           </div>
         </div>

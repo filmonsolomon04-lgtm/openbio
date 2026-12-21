@@ -2438,6 +2438,82 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   flex-shrink: 0;
 }
 
+.openbio-voice-composer-controls {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+}
+
+.openbio-voice-autospeak-wrap {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+}
+
+.openbio-voice-autospeak-btn {
+  display: inline-flex;
+  height: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--rule);
+  border-radius: 9999px;
+  background: var(--surface);
+  padding: 0 8px;
+  color: #444c54;
+  font-family: var(--openbio-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.openbio-voice-autospeak-btn:hover,
+.openbio-voice-autospeak-btn:focus-visible {
+  border-color: color-mix(in srgb, var(--brass) 46%, var(--rule));
+  background: var(--brass-tint);
+  color: var(--deep);
+  outline: none;
+}
+
+.openbio-voice-autospeak-btn-on,
+.openbio-voice-autospeak-btn[aria-pressed="true"] {
+  border-color: var(--brass);
+  background: var(--brass-tint);
+  color: var(--brass);
+  box-shadow: 0 0 0 2px rgba(201, 167, 90, 0.16);
+}
+
+.openbio-voice-autoplay-notice {
+  display: inline-flex;
+  max-width: 300px;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(201, 167, 90, 0.38);
+  border-radius: 8px;
+  background: #fffbeb;
+  padding: 3px 6px;
+  color: #8a6a1f;
+  font-family: var(--openbio-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 13px;
+}
+
+.openbio-voice-autoplay-notice-text {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .openbio-voice-btn-label {
   white-space: nowrap;
 }

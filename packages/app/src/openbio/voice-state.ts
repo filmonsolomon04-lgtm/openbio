@@ -10,6 +10,9 @@ import {
 
 export type PlaybackPhase = "idle" | "loading" | "playing"
 
+export const AUTO_SPEAK_STORAGE_KEY = "openbio.voice.autoSpeak"
+export const AUTO_SPEAK_BLOCKED_NOTICE = "Auto-speak was blocked by the browser — click Listen to play."
+
 export type VoiceState = {
   status: VoiceStatus | null
   statusLoading: boolean
@@ -17,6 +20,102 @@ export type VoiceState = {
   activeKey: string | null
   playbackPhase: PlaybackPhase
   playbackError: string | null
+  autoSpeak: boolean
+  autoplayNotice: string | null
+}
+
+function isAutoplayNotAllowedError(error: unknown) {
+  return Boolean(error && typeof error === "object" && "name" in error && (error as { name?: unknown }).name === "NotAllowedError")
+}
+
+function readAutoSpeakPreference() {
+  try {
+    if (typeof localStorage === "undefined") return false
+    const raw = localStorage.getItem(AUTO_SPEAK_STORAGE_KEY)
+    return raw === "true" || raw === "1"
+  } catch {
+    return false
+  }
+}
+
+function writeAutoSpeakPreference(enabled: boolean) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, String(enabled))
+  } catch {
+    // Storage can be unavailable or blocked; keep the in-memory preference.
+  }
+}
+
+export type AutoSpeakTrackerMessage = string | { id: string }
+
+export type AutoSpeakClaimInput = {
+  sessionID: string
+  messageID: string
+  completed: boolean
+  text: string
+}
+
+export function createAutoSpeakTracker() {
+  const primed = new Set<string>()
+  const historical = new Map<string, Set<string>>()
+  const spoken = new Map<string, Set<string>>()
+  const last = new Map<string, string>()
+
+  return {
+    prime(sessionID: string, messages: readonly AutoSpeakTrackerMessage[]) {
+      if (!sessionID || primed.has(sessionID)) return
+      primed.add(sessionID)
+      historical.set(
+        sessionID,
+        new Set(messages.map((message) => (typeof message === "string" ? message : message.id))),
+      )
+    },
+    isPrimed(sessionID: string) {
+      return primed.has(sessionID)
+    },
+    isHistorical(sessionID: string, messageID: string) {
+      return historical.get(sessionID)?.has(messageID) ?? false
+    },
+    ignore(sessionID: string, messageID: string) {
+      if (!sessionID || !messageID) return
+      if (!primed.has(sessionID)) {
+        primed.add(sessionID)
+        historical.set(sessionID, new Set())
+      }
+      historical.get(sessionID)!.add(messageID)
+    },
+    claim(input: AutoSpeakClaimInput): boolean {
+      if (!input.sessionID || !input.messageID) return false
+      if (!input.completed || !input.text.trim()) return false
+      if (!primed.has(input.sessionID)) {
+        primed.add(input.sessionID)
+        historical.set(input.sessionID, new Set())
+      }
+      if (historical.get(input.sessionID)?.has(input.messageID)) return false
+      const already = spoken.get(input.sessionID) ?? new Set<string>()
+      if (already.has(input.messageID) || last.get(input.sessionID) === input.messageID) return false
+      already.add(input.messageID)
+      spoken.set(input.sessionID, already)
+      last.set(input.sessionID, input.messageID)
+      return true
+    },
+    lastSpoken(sessionID: string) {
+      return last.get(sessionID) ?? null
+    },
+    reset(sessionID?: string) {
+      if (sessionID) {
+        primed.delete(sessionID)
+        historical.delete(sessionID)
+        spoken.delete(sessionID)
+        last.delete(sessionID)
+        return
+      }
+      primed.clear()
+      historical.clear()
+      spoken.clear()
+      last.clear()
+    },
+  }
 }
 
 export type SpeechAudioElement = {
@@ -86,10 +185,22 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     activeKey: null,
     playbackPhase: "idle",
     playbackError: null,
+    autoSpeak: readAutoSpeakPreference(),
+    autoplayNotice: null,
   })
 
   let statusRequest: Promise<VoiceStatus> | null = null
   let session: ActiveSession | null = null
+
+  function setAutoSpeak(enabled: boolean) {
+    const next = Boolean(enabled)
+    setState("autoSpeak", next)
+    writeAutoSpeakPreference(next)
+  }
+
+  function dismissAutoplayNotice() {
+    setState("autoplayNotice", null)
+  }
 
   function unavailableStatus(reason: string): VoiceStatus {
     return {
@@ -179,6 +290,7 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
 
   function speakMessage(input: SpeakMessageInput): Promise<void> {
     stopSpeaking()
+    setState("autoplayNotice", null)
 
     const cleaned = cleanTextForSpeech(input.text)
     const chunks = splitSpeechChunks(cleaned)
@@ -299,7 +411,8 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
         }
       } catch (error) {
         if (!isCurrent() || active.stopped || isAbortError(error)) return
-        const message = errorMessage(error)
+        const blocked = isAutoplayNotAllowedError(error)
+        const message = blocked ? AUTO_SPEAK_BLOCKED_NOTICE : errorMessage(error)
         session = null
         active.stopped = true
         active.cancelCurrent = null
@@ -313,19 +426,30 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
         setState("activeKey", null)
         setState("playbackPhase", "idle")
         setState("playbackError", message)
+        if (blocked) setState("autoplayNotice", AUTO_SPEAK_BLOCKED_NOTICE)
       }
     })()
 
     return run
   }
 
-  return { state, ensureVoiceStatus, speakMessage, stopSpeaking }
+  return {
+    state,
+    ensureVoiceStatus,
+    speakMessage,
+    stopSpeaking,
+    setAutoSpeak,
+    dismissAutoplayNotice,
+  }
 }
 
 const voiceController = createVoiceController()
 
 export const voiceState = voiceController.state
 export const voiceStore = voiceState
+export const autoSpeak = () => voiceState.autoSpeak
+export const setAutoSpeak = voiceController.setAutoSpeak
 export const ensureVoiceStatus = voiceController.ensureVoiceStatus
 export const speakMessage = voiceController.speakMessage
 export const stopSpeaking = voiceController.stopSpeaking
+export const dismissAutoplayNotice = voiceController.dismissAutoplayNotice

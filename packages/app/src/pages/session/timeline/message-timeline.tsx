@@ -78,6 +78,7 @@ import {
   parseSpecialistActionItems,
 } from "@/openbio/meeting-minutes"
 import { MeetingRecordingUserBubble } from "@/openbio/meeting-recording-bubble"
+import { autoSpeak, createAutoSpeakTracker, speakMessage } from "@/openbio/voice-state"
 import {
   getVirtualTeamMember,
   isVirtualTeamAgent,
@@ -345,6 +346,39 @@ export function MessageTimeline(props: {
   const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
   const getMsgParts = (msgId: string) => sync().data.part[msgId] ?? emptyParts
   const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
+
+  const autoSpeakTracker = createAutoSpeakTracker()
+  createEffect(() => {
+    const id = sessionID()
+    if (!id) return
+    const messages = sessionMessages()
+    if (!autoSpeakTracker.isPrimed(id)) autoSpeakTracker.prime(id, messages.map((message) => message.id))
+    const enabled = autoSpeak() && openbio.mode() === "plan"
+    const idle = sessionStatus().type === "idle"
+    for (const message of messages) {
+      if (message.role !== "assistant" || message.agent !== "director") continue
+      if (autoSpeakTracker.isHistorical(id, message.id)) continue
+      const text = cleanAssistantText(getMsgParts(message.id))
+      if (!text.trim()) continue
+      const completed = typeof message.time?.completed === "number" || idle
+      if (!completed) continue
+      if (!enabled) {
+        autoSpeakTracker.ignore(id, message.id)
+        continue
+      }
+      if (
+        !autoSpeakTracker.claim({
+          sessionID: id,
+          messageID: message.id,
+          completed: true,
+          text,
+        })
+      ) {
+        continue
+      }
+      void speakMessage({ key: `assistant:${message.id}`, agentId: "director", text })
+    }
+  })
   const childTaskDescription = createMemo(() => {
     const id = sessionID()
     if (!id) return

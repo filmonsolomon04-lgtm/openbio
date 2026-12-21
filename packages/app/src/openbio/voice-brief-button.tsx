@@ -1,8 +1,15 @@
-import { onCleanup, onMount } from "solid-js"
+import { Show, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { pickRecorderMimeType, transcribeAudioBlob } from "./voice-client"
-import { ensureVoiceStatus, voiceState } from "./voice-state"
+import {
+  autoSpeak,
+  dismissAutoplayNotice,
+  ensureVoiceStatus,
+  setAutoSpeak,
+  stopSpeaking,
+  voiceState,
+} from "./voice-state"
 
 type BriefPhase = "idle" | "recording" | "transcribing"
 
@@ -143,6 +150,7 @@ export function VoiceBriefButton(props: {
   }
 
   const startRecording = async () => {
+    stopSpeaking()
     setState("error", "")
     const mediaDevices = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined
     if (
@@ -279,6 +287,75 @@ export function VoiceBriefButton(props: {
           </button>
         </span>
       ) : null}
+    </span>
+  )
+}
+
+export function VoiceAutoSpeakButton() {
+  const language = useLanguage()
+
+  onMount(() => {
+    void ensureVoiceStatus()
+  })
+
+  const tooltip = () => language.t("openbio.voice.autoSpeakTooltip")
+
+  return (
+    <span class="openbio-voice-autospeak-wrap">
+      <button
+        type="button"
+        data-testid="openbio-voice-autospeak-btn"
+        data-state={autoSpeak() ? "on" : "off"}
+        class="openbio-voice-autospeak-btn"
+        classList={{ "openbio-voice-autospeak-btn-on": autoSpeak() }}
+        aria-pressed={autoSpeak()}
+        title={tooltip()}
+        aria-label={tooltip()}
+        onClick={() => setAutoSpeak(!autoSpeak())}
+      >
+        <svg class="openbio-voice-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path
+            d="M2.75 6.25H5.25L8.75 3.25V12.75L5.25 9.75H2.75V6.25Z"
+            stroke="currentColor"
+            stroke-width="1.2"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M10.75 5.75C11.45 6.35 11.85 7.1 11.85 8C11.85 8.9 11.45 9.65 10.75 10.25"
+            stroke="currentColor"
+            stroke-width="1.2"
+            stroke-linecap="round"
+          />
+          <path
+            d="M12.35 4.2C13.45 5.1 14.1 6.45 14.1 8C14.1 9.55 13.45 10.9 12.35 11.8"
+            stroke="currentColor"
+            stroke-width="1.2"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span class="openbio-voice-btn-label">{language.t("openbio.voice.autoSpeakLabel")}</span>
+      </button>
+      <Show when={voiceState.autoplayNotice}>
+        {(notice) => (
+          <span
+            data-testid="openbio-voice-autoplay-notice"
+            class="openbio-voice-autoplay-notice"
+            role="alert"
+          >
+            <span class="openbio-voice-autoplay-notice-text">{notice()}</span>
+            <button
+              type="button"
+              data-testid="openbio-voice-autoplay-dismiss"
+              class="openbio-voice-error-dismiss"
+              aria-label={language.t("openbio.voice.noticeDismiss")}
+              title={language.t("openbio.voice.noticeDismiss")}
+              onClick={() => dismissAutoplayNotice()}
+            >
+              ×
+            </button>
+          </span>
+        )}
+      </Show>
     </span>
   )
 }

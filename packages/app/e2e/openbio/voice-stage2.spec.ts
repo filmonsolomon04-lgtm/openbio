@@ -174,11 +174,57 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
         time: { created: Date.now() - 10_000, updated: Date.now() - 1_000 },
       },
     ]
+    const messages = [userMessage, assistantMessage]
+    const pendingEvents: Array<{ directory: string; payload: Record<string, unknown> }> = []
+    let replyCounter = 0
     const speakRequests: Array<{ agentId?: string; text?: string }> = []
     const transcribeRequests: Array<{ voiceHeader?: string; contentType: string }> = []
     const voiceRequestUrls: string[] = []
     const externalRequests: string[] = []
     const promptRequests: string[] = []
+
+    const pushElenaReply = (text: string) => {
+      replyCounter += 1
+      const messageID = `msg_vt_voice_auto_${Date.now()}_${replyCounter}`
+      const assistant = {
+        info: {
+          id: messageID,
+          sessionID,
+          parentID: userMessage.info.id,
+          role: "assistant",
+          time: { created: Date.now() - 500, completed: Date.now() },
+          agent: "director",
+          model,
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        },
+        parts: [
+          {
+            id: `prt_${messageID}`,
+            sessionID,
+            messageID,
+            type: "text",
+            text,
+          },
+        ],
+      }
+      messages.push(assistant)
+      pendingEvents.push(
+        {
+          directory,
+          payload: { id: `evt_msg_${messageID}`, type: "message.updated", properties: { info: assistant.info } },
+        },
+        {
+          directory,
+          payload: {
+            id: `evt_part_${messageID}`,
+            type: "message.part.updated",
+            properties: { part: assistant.parts[0] },
+          },
+        },
+      )
+      return messageID
+    }
 
     page.on("request", (request) => {
       const url = new URL(request.url())
@@ -223,7 +269,9 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
           default: model,
         },
         sessions,
-        pageMessages: (id) => ({ items: id === sessionID ? [userMessage, assistantMessage] : [] }),
+        pageMessages: (id) => ({ items: id === sessionID ? messages : [] }),
+        events: () => pendingEvents.splice(0),
+        eventRetry: 16,
         fileList: () => [],
       })
 
@@ -300,6 +348,7 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
               lastProject: { local: directory },
             }),
           )
+          localStorage.setItem("openbio.voice.autoSpeak", "true")
         },
         { directory },
       )
@@ -361,6 +410,7 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
       const composer = page.locator('[data-component="openbio-composer"]')
       const editor = composer.locator('[data-component="prompt-input"][contenteditable="true"]')
       const mic = composer.locator('[data-testid="openbio-voice-mic-btn"]')
+      const autoSpeakBtn = composer.locator('[data-testid="openbio-voice-autospeak-btn"]')
       const elenaListen = page.locator(
         '[data-component="openbio-assistant-header"] [data-testid="openbio-voice-listen-btn"][data-agent-id="director"]',
       )
@@ -372,6 +422,19 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
       await expect(mic).toBeVisible()
       await expect(mic).toHaveAttribute("data-state", "idle")
       await expect(mic).toHaveAttribute("title", "Voice briefing (local offline)")
+      await expect(autoSpeakBtn).toBeVisible()
+      await expect(autoSpeakBtn).toHaveAttribute("aria-pressed", "true")
+      await expect(autoSpeakBtn).toHaveAttribute("title", "Auto-speak Elena's replies (local offline)")
+      await page.waitForTimeout(400)
+      expect(speakRequests).toHaveLength(0)
+
+      // Toggling Auto-speak off/on must never speak the pre-existing historical Elena reply.
+      await autoSpeakBtn.click()
+      await expect(autoSpeakBtn).toHaveAttribute("aria-pressed", "false")
+      await autoSpeakBtn.click()
+      await expect(autoSpeakBtn).toHaveAttribute("aria-pressed", "true")
+      await page.waitForTimeout(300)
+      expect(speakRequests).toHaveLength(0)
 
       // 1. Simulated local recording transcribes into the prompt without auto-sending.
       await mic.click()
@@ -418,7 +481,34 @@ test.describe("OpenBio Stage 2 voice briefing and specialist listen controls", (
       await expect(elenaListen).toContainText("Listen")
       expect(speakRequests).toHaveLength(2)
 
-      // 5. Every voice request stayed same-origin and no external requests were made.
+      // 5. A newly completed Elena reply auto-speaks once while Auto-speak is ON.
+      pushElenaReply("Elena update: the Phase 3 protocol timeline is confirmed for next week.")
+      await expect.poll(() => speakRequests.length, { timeout: 10_000 }).toBe(3)
+      expect(speakRequests[2]?.agentId).toBe("director")
+      expect(speakRequests[2]?.text).toContain("Phase 3 protocol timeline")
+      const playingListen = page.locator('[data-testid="openbio-voice-listen-btn"][data-state="playing"]')
+      await expect(playingListen).toHaveCount(1)
+
+      // 6. Clicking Mic while audio plays stops playback immediately before recording.
+      await mic.click()
+      await expect(playingListen).toHaveCount(0)
+      await expect(mic).toHaveAttribute("data-state", "recording")
+      await mic.click()
+      await expect.poll(() => transcribeRequests.length).toBe(2)
+      await expect(mic).toHaveAttribute("data-state", "idle")
+
+      // 7. Turning Auto-speak OFF stops automatic calls for subsequent new replies.
+      await autoSpeakBtn.click()
+      await expect(autoSpeakBtn).toHaveAttribute("aria-pressed", "false")
+      const beforeDisabledReply = speakRequests.length
+      pushElenaReply("Elena final: keep the pre-IND plan on hold until QA verifies the dossier.")
+      await expect(page.getByText("Elena final: keep the pre-IND plan on hold until QA verifies the dossier.")).toBeVisible({
+        timeout: 10_000,
+      })
+      await page.waitForTimeout(500)
+      expect(speakRequests).toHaveLength(beforeDisabledReply)
+
+      // 8. Every voice request stayed same-origin and no external requests were made.
       const appOrigin = new URL(page.url()).origin
       expect(voiceRequestUrls.length).toBeGreaterThan(0)
       for (const url of voiceRequestUrls) {
