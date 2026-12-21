@@ -1,11 +1,290 @@
 import path from "node:path";
 import fs from "node:fs";
+import {
+  readVoiceRegistry,
+  VoiceRequestError,
+  VoiceUnavailableError,
+  voiceWorker,
+  type VoiceAgent,
+} from "./voice/worker-client";
 
 const distDir = path.resolve(import.meta.dir, "../packages/app/dist");
 const pwFile = path.join(process.env.HOME || "", "Projects/openbio-workspace/.openbio-password");
 const password = fs.readFileSync(pwFile, "utf8").trim();
 const expectedAuth = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
 const backend = "http://127.0.0.1:4096";
+
+function positiveIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.floor(value);
+}
+
+const maxSpeakChars = positiveIntEnv("OPENBIO_VOICE_MAX_SPEAK_CHARS", 4000);
+const maxUploadBytes = positiveIntEnv("OPENBIO_VOICE_MAX_UPLOAD_BYTES", 150 * 1024 * 1024);
+
+const allowedAudioExtensions = new Set([".wav", ".mp3", ".m4a", ".mp4", ".webm", ".ogg"]);
+const audioContentTypes: Record<string, string> = {
+  "audio/wav": ".wav",
+  "audio/x-wav": ".wav",
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/mp4": ".m4a",
+  "audio/m4a": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/webm": ".webm",
+  "audio/ogg": ".ogg",
+  "video/mp4": ".mp4",
+};
+
+function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    },
+  });
+}
+
+function normalizeContentType(value: string | null): string {
+  return (value || "").split(";")[0]?.trim().toLowerCase() || "";
+}
+
+function voiceErrorResponse(error: unknown): Response {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof VoiceUnavailableError) {
+    return jsonResponse({ ok: false, error: message }, 503);
+  }
+  if (error instanceof VoiceRequestError) {
+    return jsonResponse({ ok: false, error: message }, 400);
+  }
+  return jsonResponse({ ok: false, error: message }, 500);
+}
+
+async function handleVoiceStatus(): Promise<Response> {
+  const status = await voiceWorker.getStatus();
+  let voices: Array<Pick<VoiceAgent, "id" | "voice" | "lang" | "label">> = [];
+  let registryError = "";
+  try {
+    voices = readVoiceRegistry().map(({ id, voice, lang, label }) => ({ id, voice, lang, label }));
+  } catch (error) {
+    registryError = error instanceof Error ? error.message : String(error);
+  }
+
+  const available = status.available && !registryError;
+  const ok = status.ok && available;
+  const body: Record<string, unknown> = {
+    ok,
+    available,
+    stt_ready: status.stt_ready,
+    tts_ready: status.tts_ready,
+    max_upload_bytes: maxUploadBytes,
+    max_speak_chars: maxSpeakChars,
+    voices,
+  };
+  if (!ok) {
+    body.reason =
+      registryError ||
+      status.reason ||
+      (status.missing.length ? status.missing.join("; ") : "Voice engine unavailable");
+  }
+  return jsonResponse(body);
+}
+
+async function handleVoiceSpeak(req: Request): Promise<Response> {
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
+  }
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return jsonResponse({ ok: false, error: "JSON body must be an object" }, 400);
+  }
+
+  const body = rawBody as Record<string, unknown>;
+  if (typeof body.text !== "string" || body.text.trim().length === 0) {
+    return jsonResponse({ ok: false, error: "text must be a non-empty string" }, 400);
+  }
+  if (body.text.length > maxSpeakChars) {
+    return jsonResponse(
+      { ok: false, error: `text exceeds maximum length of ${maxSpeakChars} characters` },
+      400,
+    );
+  }
+
+  let agentId: string | undefined;
+  if (body.agentId !== undefined) {
+    if (typeof body.agentId !== "string" || body.agentId.trim().length === 0) {
+      return jsonResponse({ ok: false, error: "agentId must be a non-empty string" }, 400);
+    }
+    agentId = body.agentId.trim();
+  }
+
+  let voice: string | undefined;
+  if (body.voice !== undefined) {
+    if (typeof body.voice !== "string" || body.voice.trim().length === 0) {
+      return jsonResponse({ ok: false, error: "voice must be a non-empty string" }, 400);
+    }
+    voice = body.voice.trim();
+  }
+
+  let speed: number | undefined;
+  if (body.speed !== undefined) {
+    if (typeof body.speed !== "number" || !Number.isFinite(body.speed) || body.speed < 0.5 || body.speed > 2) {
+      return jsonResponse({ ok: false, error: "speed must be a number between 0.5 and 2.0" }, 400);
+    }
+    speed = body.speed;
+  }
+
+  if (agentId) {
+    try {
+      const exists = readVoiceRegistry().some((entry) => entry.id === agentId);
+      if (!exists) return jsonResponse({ ok: false, error: `Unknown agent: ${agentId}` }, 400);
+    } catch (error) {
+      return jsonResponse(
+        { ok: false, error: error instanceof Error ? error.message : String(error) },
+        500,
+      );
+    }
+  }
+
+  try {
+    const result = await voiceWorker.speak({ text: body.text, agentId, voice, speed });
+    return new Response(result.audio, {
+      status: 200,
+      headers: {
+        "Content-Type": "audio/wav",
+        "Content-Length": String(result.audio.byteLength),
+        "Cache-Control": "no-store",
+        "X-OpenBio-Voice-Agent": result.agent,
+        "X-OpenBio-Voice-Id": result.voice,
+        "X-OpenBio-Voice-Duration": result.duration_sec.toFixed(3),
+        "X-OpenBio-Voice-Elapsed": result.elapsed_sec.toFixed(3),
+        "X-OpenBio-Voice-Cache": result.cache,
+      },
+    });
+  } catch (error) {
+    return voiceErrorResponse(error);
+  }
+}
+
+async function handleVoiceTranscribe(req: Request): Promise<Response> {
+  const lengthHeader = req.headers.get("content-length");
+  if (lengthHeader) {
+    const declared = Number(lengthHeader);
+    if (Number.isFinite(declared) && declared > maxUploadBytes) {
+      return jsonResponse(
+        { ok: false, error: `Upload exceeds maximum size of ${maxUploadBytes} bytes` },
+        413,
+      );
+    }
+  }
+
+  let raw: Uint8Array;
+  try {
+    raw = new Uint8Array(await req.arrayBuffer());
+  } catch {
+    return jsonResponse({ ok: false, error: "Unable to read request body" }, 400);
+  }
+  if (raw.byteLength === 0) {
+    return jsonResponse({ ok: false, error: "Audio upload is empty" }, 400);
+  }
+  if (raw.byteLength > maxUploadBytes) {
+    return jsonResponse(
+      { ok: false, error: `Upload exceeds maximum size of ${maxUploadBytes} bytes` },
+      413,
+    );
+  }
+
+  const contentType = req.headers.get("content-type") || "";
+  const normalizedType = normalizeContentType(contentType);
+  let data: Uint8Array;
+  let extension: string;
+
+  if (normalizedType === "multipart/form-data") {
+    let form: FormData;
+    try {
+      const formRequest = new Request("http://127.0.0.1:4444/api/openbio/voice/transcribe", {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body: raw,
+      });
+      form = await formRequest.formData();
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid multipart form data" }, 400);
+    }
+
+    const file = form.get("file");
+    if (!file || typeof file === "string") {
+      return jsonResponse({ ok: false, error: "multipart field 'file' is required" }, 400);
+    }
+    const blob = file as Blob & { name?: string; type?: string };
+    if (blob.size === 0) {
+      return jsonResponse({ ok: false, error: "Audio upload is empty" }, 400);
+    }
+    if (blob.size > maxUploadBytes) {
+      return jsonResponse(
+        { ok: false, error: `Upload exceeds maximum size of ${maxUploadBytes} bytes` },
+        413,
+      );
+    }
+    data = new Uint8Array(await blob.arrayBuffer());
+    if (data.byteLength === 0) {
+      return jsonResponse({ ok: false, error: "Audio upload is empty" }, 400);
+    }
+
+    const fileExtension = path.extname(blob.name || "").toLowerCase();
+    if (fileExtension) {
+      if (!allowedAudioExtensions.has(fileExtension)) {
+        return jsonResponse(
+          { ok: false, error: `Unsupported audio extension: ${fileExtension}` },
+          400,
+        );
+      }
+      extension = fileExtension;
+    } else {
+      const blobType = normalizeContentType(blob.type || "");
+      const mapped = audioContentTypes[blobType];
+      if (!mapped) {
+        return jsonResponse(
+          { ok: false, error: `Unsupported audio content type: ${blobType || "missing"}` },
+          400,
+        );
+      }
+      extension = mapped;
+    }
+  } else {
+    const mapped = audioContentTypes[normalizedType];
+    if (!mapped) {
+      return jsonResponse(
+        { ok: false, error: `Unsupported audio content type: ${normalizedType || "missing"}` },
+        400,
+      );
+    }
+    data = raw;
+    extension = mapped;
+  }
+
+  try {
+    const result = await voiceWorker.transcribeAudio(data, extension);
+    return jsonResponse({
+      ok: result.ok,
+      text: result.text,
+      language: result.language,
+      duration_sec: result.duration_sec,
+      elapsed_sec: result.elapsed_sec,
+      rtf: result.rtf,
+      segments: result.segments,
+    });
+  } catch (error) {
+    return voiceErrorResponse(error);
+  }
+}
 
 Bun.serve({
   hostname: "127.0.0.1",
@@ -20,6 +299,41 @@ Bun.serve({
     }
 
     const url = new URL(req.url);
+
+    if (url.pathname.startsWith("/api/openbio/voice/")) {
+      const origin = req.headers.get("origin");
+      if (
+        origin &&
+        origin !== "http://127.0.0.1:4444" &&
+        origin !== "http://localhost:4444"
+      ) {
+        return jsonResponse({ ok: false, error: "Forbidden" }, 403);
+      }
+      if (req.method === "POST" && req.headers.get("x-openbio-voice") !== "1") {
+        return jsonResponse({ ok: false, error: "Forbidden" }, 403);
+      }
+
+      if (url.pathname === "/api/openbio/voice/status") {
+        if (req.method !== "GET") {
+          return jsonResponse({ ok: false, error: "Method not allowed" }, 405, { Allow: "GET" });
+        }
+        return handleVoiceStatus();
+      }
+      if (url.pathname === "/api/openbio/voice/speak") {
+        if (req.method !== "POST") {
+          return jsonResponse({ ok: false, error: "Method not allowed" }, 405, { Allow: "POST" });
+        }
+        return handleVoiceSpeak(req);
+      }
+      if (url.pathname === "/api/openbio/voice/transcribe") {
+        if (req.method !== "POST") {
+          return jsonResponse({ ok: false, error: "Method not allowed" }, 405, { Allow: "POST" });
+        }
+        return handleVoiceTranscribe(req);
+      }
+      return jsonResponse({ ok: false, error: "Not found" }, 404);
+    }
+
     const relPath = url.pathname === "/" ? "/index.html" : url.pathname;
     const safePath = path.resolve(distDir, "." + relPath);
 
