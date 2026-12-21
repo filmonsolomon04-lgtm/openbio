@@ -29,7 +29,7 @@ import {
   type HuddleTranscriptEntry,
 } from "./huddle-state"
 import { createHandsFreeVoiceController, type HandsFreeNotice, type VadState } from "./huddle-vad"
-import { runHuddleRound } from "./huddle-orchestrator"
+import { formatHuddleMinutesMarkdown, runHuddleRound } from "./huddle-orchestrator"
 import { HuddleTile, type HuddleTileReplayState } from "./huddle-tile"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
 import {
@@ -498,6 +498,29 @@ export function TeamHuddleView() {
     })()
   }
 
+  const exportMinutes = () => {
+    if (huddle.state.entries.length === 0) return
+    const participants: VirtualTeamId[] = [...huddle.state.roster]
+    if (huddle.state.wrapUp && !participants.includes("director")) participants.push("director")
+    const markdown = formatHuddleMinutesMarkdown({
+      mode: huddle.state.mode,
+      topic: topicLabel(),
+      participants,
+      entries: huddle.state.entries,
+      actionItems: huddle.state.actionItems,
+    })
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = `openbio-team-huddle-${huddle.state.mode}.md`
+    anchor.rel = "noopener"
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+
   const canStart = () => validateHuddleRoster(huddle.state.roster).ok
 
   return (
@@ -896,6 +919,21 @@ export function TeamHuddleView() {
                 </section>
 
                 <aside class="openbio-huddle-sidebar" aria-label={language.t("openbio.huddle.sidebarLabel")}>
+                  <div class="openbio-huddle-sidebar-head">
+                    <span class="openbio-huddle-sidebar-title">
+                      {language.t("openbio.huddle.sidebarTitle")}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="openbio-huddle-export-btn"
+                      class="openbio-huddle-export-btn"
+                      disabled={huddle.state.entries.length === 0}
+                      title={language.t("openbio.huddle.exportMinutes")}
+                      onClick={exportMinutes}
+                    >
+                      {language.t("openbio.huddle.exportMinutes")}
+                    </button>
+                  </div>
                   <div class="openbio-huddle-tabs" role="tablist">
                     <button
                       type="button"

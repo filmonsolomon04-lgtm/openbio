@@ -1411,4 +1411,8 @@ export const dict = {
   "openbio.huddle.handsFree.notice.micUnsupported": "Hands-Free Call is not supported in this browser.",
   "openbio.huddle.handsFree.notice.micError": "Could not start the microphone for Hands-Free Call.",
   "openbio.huddle.handsFree.notice.transcribeFailed": "Local transcription failed. Please try speaking again.",
+  "openbio.huddle.sidebarTitle": "Huddle Notes",
+  "openbio.huddle.exportMinutes": "Export Minutes (.md)",
+  "openbio.huddle.archivedPill": "Team Huddle · {{mode}} · {{topic}}",
+  "openbio.huddle.archivedSpeaker": "To {{name}}",
 } satisfies Partial<Record<Keys, string>>

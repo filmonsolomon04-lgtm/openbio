@@ -78,6 +78,7 @@ import {
   parseSpecialistActionItems,
 } from "@/openbio/meeting-minutes"
 import { MeetingRecordingUserBubble } from "@/openbio/meeting-recording-bubble"
+import { parseHuddlePromptMessage } from "@/openbio/huddle-orchestrator"
 import { autoSpeak, autoSpeakAgentIdFor, createAutoSpeakTracker, speakMessage } from "@/openbio/voice-state"
 import { VoiceListenButton } from "@/openbio/voice-listen-button"
 import {
@@ -87,6 +88,7 @@ import {
   type VirtualTeamMember,
 } from "@/openbio/virtual-team"
 import {
+  HuddlePromptUserBubble,
   VirtualTeamAssistantHeader,
   VirtualTeamConsultRecipientBadge,
   VirtualTeamTaskCard,
@@ -1426,6 +1428,14 @@ export function MessageTimeline(props: {
           if (!parsed) return
           return { ...parsed, textPartID: textPart.id }
         })
+        const parsedHuddle = createMemo(() => {
+          const textPart = rawParts().find((part) => part.type === "text" && !part.synthetic)
+          if (!textPart || textPart.type !== "text") return
+          const source = parsedConsult()?.body ?? textPart.text
+          const parsed = parseHuddlePromptMessage(source)
+          if (!parsed) return
+          return { ...parsed, textPartID: textPart.id }
+        })
         const displayParts = createMemo(() => {
           const parsed = parsedConsult()
           if (!parsed) return rawParts()
@@ -1451,19 +1461,28 @@ export function MessageTimeline(props: {
                       {(parsed) => <VirtualTeamConsultRecipientBadge consult={parsed().consult} />}
                     </Show>
                     <Show
-                      when={parsedMeeting()}
+                      when={parsedHuddle()}
                       fallback={
-                        <Message
-                          message={message()}
-                          parts={displayParts()}
-                          actions={props.actions}
-                          useV2Actions={settings.general.newLayoutDesigns()}
-                          comments={messageComments()}
-                        />
+                        <Show
+                          when={parsedMeeting()}
+                          fallback={
+                            <Message
+                              message={message()}
+                              parts={displayParts()}
+                              actions={props.actions}
+                              useV2Actions={settings.general.newLayoutDesigns()}
+                              comments={messageComments()}
+                            />
+                          }
+                        >
+                          {(meeting) => (
+                            <MeetingRecordingUserBubble parsed={meeting()} partID={meeting().textPartID} />
+                          )}
+                        </Show>
                       }
                     >
-                      {(meeting) => (
-                        <MeetingRecordingUserBubble parsed={meeting()} partID={meeting().textPartID} />
+                      {(huddle) => (
+                        <HuddlePromptUserBubble parsed={huddle()} partID={huddle().textPartID} />
                       )}
                     </Show>
                   </div>

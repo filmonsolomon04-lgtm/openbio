@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from "solid-js"
 import type { Part as PartType, ToolPart } from "@opencode-ai/sdk/v2"
 import { useLanguage } from "@/context/language"
+import type { ParsedHuddlePromptMessage } from "./huddle-orchestrator"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
 import { VoiceListenButton } from "./voice-listen-button"
 import {
@@ -145,6 +146,71 @@ export function VirtualTeamTaskCard(props: { part: ToolPart; member: VirtualTeam
         </Show>
       </div>
     </details>
+  )
+}
+
+function huddleModeLabelKey(mode: ParsedHuddlePromptMessage["mode"]) {
+  if (mode === "mock-fda-pre-ind") return "openbio.huddle.mode.mockFdaPreInd" as const
+  if (mode === "mock-fda-type-c") return "openbio.huddle.mode.mockFdaTypeC" as const
+  if (mode === "mock-ema-sa") return "openbio.huddle.mode.mockEmaSa" as const
+  return "openbio.huddle.mode.strategy" as const
+}
+
+export function HuddlePromptUserBubble(props: {
+  parsed: ParsedHuddlePromptMessage
+  partID?: string
+}) {
+  const language = useLanguage()
+  const member = () =>
+    props.parsed.agentId && isVirtualTeamId(props.parsed.agentId)
+      ? getVirtualTeamMember(props.parsed.agentId)
+      : undefined
+  const label = () =>
+    language.t("openbio.huddle.archivedPill", {
+      mode: language.t(huddleModeLabelKey(props.parsed.mode)),
+      topic: props.parsed.topic,
+    })
+  return (
+    <div
+      data-component="user-message"
+      data-timeline-part-id={props.partID}
+      data-openbio-huddle-message
+      class="openbio-huddle-archived-message-wrap"
+    >
+      <div data-slot="user-message-body">
+        <div data-slot="user-message-text" class="openbio-huddle-archived-message">
+          <div data-testid="openbio-huddle-archived-pill" class="openbio-huddle-archived-pill">
+            <span class="openbio-huddle-archived-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M4.5 7.5h8.5a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4.5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                />
+                <path
+                  d="m15 11 3.6-2.4a1 1 0 0 1 1.55.83v5.14a1 1 0 0 1-1.55.83L15 13"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span class="openbio-huddle-archived-label">{label()}</span>
+          </div>
+          <div data-testid="openbio-huddle-archived-focus" class="openbio-huddle-archived-focus">
+            {props.parsed.question || props.parsed.topic}
+          </div>
+          <Show when={member()}>
+            {(resolved) => (
+              <div class="openbio-huddle-archived-meta">
+                <span>{language.t("openbio.huddle.archivedSpeaker", { name: resolved().name })}</span>
+                <span>{language.t("openbio.huddle.readOnlyBadge")}</span>
+              </div>
+            )}
+          </Show>
+        </div>
+      </div>
+    </div>
   )
 }
 

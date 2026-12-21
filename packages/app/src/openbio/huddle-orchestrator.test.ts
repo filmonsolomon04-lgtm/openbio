@@ -16,7 +16,10 @@ import {
 } from "./huddle-state"
 import {
   buildHuddleTurnPrompt,
+  formatHuddleMinutesMarkdown,
   HUDDLE_GAP_ITEM_FORMAT,
+  HUDDLE_PROMPT_MARKER,
+  parseHuddlePromptMessage,
   runHuddleRound,
   type HuddleTurnExecution,
 } from "./huddle-orchestrator"
@@ -624,6 +627,154 @@ describe("huddle modes and mock agency meetings", () => {
       "Medium one",
       "Low one",
     ])
+  })
+})
+
+describe("huddle prompt tagging and minutes export", () => {
+  test("tags built Huddle prompts and parses mode, topic, speaker, wrap-up, and question metadata", () => {
+    const prompt = buildHuddleTurnPrompt({
+      topic: "Phase 1/2 PIND Strategy Review",
+      userMessage: "How should we position the program?",
+      specialist: sophie,
+      mode: "mock-fda-pre-ind",
+    })
+    expect(prompt.startsWith(HUDDLE_PROMPT_MARKER)).toBe(true)
+    expect(prompt).toContain("Mode: mock-fda-pre-ind")
+    expect(prompt).toContain("Topic: Phase 1/2 PIND Strategy Review")
+    expect(prompt).toContain("Agent: sophie-reg")
+    expect(prompt).toContain("WrapUp: false")
+
+    const parsed = parseHuddlePromptMessage(prompt)
+    expect(parsed).not.toBeNull()
+    expect(parsed).toMatchObject({
+      mode: "mock-fda-pre-ind",
+      modeLabel: "Mock FDA Pre-IND",
+      topic: "Phase 1/2 PIND Strategy Review",
+      speakerName: "Sophie",
+      agentId: "sophie-reg",
+      question: "How should we position the program?",
+      isWrapUp: false,
+    })
+    expect(parsed!.body).toContain("You are Sophie (sophie-reg)")
+    expect(parsed!.body).toContain("Inspect relevant workspace drafts and documents")
+    expect(parsed!.body).not.toContain(HUDDLE_PROMPT_MARKER)
+
+    const wrapUp = buildHuddleTurnPrompt({
+      topic: "Phase 1/2 PIND Strategy Review",
+      userMessage: "Summarize the gaps.",
+      specialist: elena,
+      priorTurns: [
+        createHuddleEntry({
+          id: "sophie-turn",
+          role: "specialist",
+          agentId: "sophie-reg",
+          speakerName: "Sophie",
+          text: "Regulatory challenge.",
+          timestamp: 1,
+        }),
+      ],
+      isWrapUp: true,
+      mode: "mock-fda-pre-ind",
+    })
+    const parsedWrapUp = parseHuddlePromptMessage(wrapUp)
+    expect(parsedWrapUp).toMatchObject({
+      mode: "mock-fda-pre-ind",
+      topic: "Phase 1/2 PIND Strategy Review",
+      speakerName: "Elena",
+      agentId: "director",
+      question: "Summarize the gaps.",
+      isWrapUp: true,
+    })
+
+    // Legacy untagged Huddle prompts from earlier archives still parse cleanly.
+    const legacy = parseHuddlePromptMessage(parsed!.body)
+    expect(legacy).not.toBeNull()
+    expect(legacy).toMatchObject({
+      mode: "mock-fda-pre-ind",
+      topic: "Phase 1/2 PIND Strategy Review",
+      agentId: "sophie-reg",
+      question: "How should we position the program?",
+      isWrapUp: false,
+    })
+    expect(parseHuddlePromptMessage("An ordinary user message about PIND strategy.")).toBeNull()
+  })
+
+  test("formats Mock Agency minutes with metadata, timestamped transcript, and prioritized gap list", () => {
+    const entries: HuddleTranscriptEntry[] = [
+      createHuddleEntry({
+        id: "user-1",
+        role: "user",
+        speakerName: "You",
+        text: "Challenge the briefing package.",
+        timestamp: Date.UTC(2026, 0, 1, 9, 5),
+      }),
+      createHuddleEntry({
+        id: "sophie-1",
+        role: "specialist",
+        agentId: "sophie-reg",
+        speakerName: "Sophie",
+        text: "The briefing needs a clearer agency question list.",
+        timestamp: Date.UTC(2026, 0, 1, 9, 6),
+      }),
+      createHuddleEntry({
+        id: "bob-1",
+        role: "specialist",
+        agentId: "bob-biostats",
+        speakerName: "Bob",
+        text: "The estimand strategy needs pre-specification.",
+        timestamp: Date.UTC(2026, 0, 1, 9, 7),
+      }),
+    ]
+    const actionItems = parseSpecialistActionItems(
+      [
+        "- **[sophie-reg | Medium]** Sharpen agency questions — Add prioritized FDA questions.",
+        "- **[bob-biostats | High]** Define estimand — Pre-specify the intercurrent-event strategy.",
+        "- **[marcus-cmc | Low]** Document release specs — Add specification rationale.",
+      ].join("\n"),
+    )
+    const markdown = formatHuddleMinutesMarkdown({
+      mode: "mock-fda-pre-ind",
+      topic: "Phase 1/2 PIND Strategy Review",
+      participants: ["sophie-reg", "bob-biostats", "marcus-cmc"],
+      entries,
+      actionItems,
+    })
+
+    expect(markdown).toContain("# Team Huddle Minutes — Mock FDA Pre-IND")
+    expect(markdown).toContain("- **Mode:** Mock FDA Pre-IND")
+    expect(markdown).toContain("- **Topic:** Phase 1/2 PIND Strategy Review")
+    expect(markdown).toContain("- **Participants:** Sophie · Regulatory Affairs (sophie-reg)")
+    expect(markdown).toContain("Bob · Biostatistician (bob-biostats)")
+    expect(markdown).toContain("- **Turns:** 3")
+    expect(markdown).toContain("## Transcript")
+    expect(markdown).toContain("### 2026-01-01 09:05 UTC — You")
+    expect(markdown).toContain("### 2026-01-01 09:06 UTC — Sophie · Regulatory Affairs (sophie-reg)")
+    expect(markdown).toContain("The briefing needs a clearer agency question list.")
+    expect(markdown).toContain("## Prioritized Gap List")
+    expect(markdown).not.toContain("## Action Items")
+    expect(markdown).toContain(
+      [
+        "- **[bob-biostats | High]** Define estimand — Pre-specify the intercurrent-event strategy.",
+        "- **[sophie-reg | Medium]** Sharpen agency questions — Add prioritized FDA questions.",
+        "- **[marcus-cmc | Low]** Document release specs — Add specification rationale.",
+      ].join("\n"),
+    )
+  })
+
+  test("formats strategy minutes with action items and clean empty states", () => {
+    const markdown = formatHuddleMinutesMarkdown({
+      mode: "strategy",
+      topic: "",
+      participants: ["sophie-reg"],
+      entries: [],
+      actionItems: [],
+    })
+    expect(markdown).toContain("# Team Huddle Minutes — Strategy Huddle")
+    expect(markdown).toContain("- **Topic:** Team Huddle")
+    expect(markdown).toContain("- **Participants:** Sophie · Regulatory Affairs (sophie-reg)")
+    expect(markdown).toContain("_No transcript turns recorded._")
+    expect(markdown).toContain("## Action Items")
+    expect(markdown).toContain("_No action items recorded._")
   })
 })
 

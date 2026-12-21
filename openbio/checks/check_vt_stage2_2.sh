@@ -19,7 +19,8 @@ API="http://127.0.0.1:4444"
 
 VT_IDS='["director","sophie-reg","jenny-md","bob-biostats","marcus-cmc","hannah-clinpharm","anders-nonclinical","claire-writer","nadia-qa","victor-redteam","ectd-publisher"]'
 REGISTRY_IDS='["director","sophie-reg","jenny-md","bob-biostats","marcus-cmc","hannah-clinpharm","anders-nonclinical","claire-writer","nadia-qa","victor-redteam","ectd-publisher","chat"]'
-SPEECH_TEXT="The regulatory strategy for the clinical protocol requires a robust biostatistical analysis plan."
+RUN_NONCE="$(date +%s%N)"
+SPEECH_TEXT="The regulatory strategy for the clinical protocol requires a robust biostatistical analysis plan. Check nonce ${RUN_NONCE}."
 
 mkdir -p "$WS"
 if [ ! -f "$PW_FILE" ]; then

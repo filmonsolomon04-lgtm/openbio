@@ -10,6 +10,7 @@ import type { HuddleMode, HuddleTileStatus, HuddleTranscriptEntry } from "./hudd
 import {
   getVirtualTeamMember,
   getVirtualTeamMembers,
+  isVirtualTeamId,
   VIRTUAL_TEAM_MEMBERS,
   type VirtualTeamId,
   type VirtualTeamMember,
@@ -19,8 +20,129 @@ export const HUDDLE_ACTION_ITEM_FORMAT =
   "- **[<agentId> | <High|Medium|Low>]** <Action Title> — <Concrete task or suggested prompt>"
 export const HUDDLE_GAP_ITEM_FORMAT =
   "- **[<agentId> | <High|Medium|Low>]** <Gap Title> — <Remediation action>"
+export const HUDDLE_PROMPT_MARKER = "[OpenBio Team Huddle]"
+export const HUDDLE_PROMPT_MARKER_END = "[/OpenBio Team Huddle]"
 
 const VALID_AGENT_IDS = VIRTUAL_TEAM_MEMBERS.map((member) => member.id)
+
+export function huddleModeExportName(mode: HuddleMode) {
+  if (mode === "mock-fda-pre-ind") return "Mock FDA Pre-IND"
+  if (mode === "mock-fda-type-c") return "Mock FDA Type C"
+  if (mode === "mock-ema-sa") return "Mock EMA Scientific Advice"
+  return "Strategy Huddle"
+}
+
+function singleLine(value: string, fallback = "") {
+  const cleaned = value.replace(/\s+/g, " ").trim()
+  return cleaned || fallback
+}
+
+export function formatHuddlePromptEnvelope(
+  input: {
+    mode: HuddleMode
+    topic: string
+    specialist: VirtualTeamMember
+    question: string
+    isWrapUp: boolean
+  },
+  body: string,
+) {
+  if (body.trimStart().startsWith(HUDDLE_PROMPT_MARKER)) return body
+  const topic = singleLine(input.topic, "Team Huddle")
+  const question = singleLine(input.question, topic)
+  return [
+    HUDDLE_PROMPT_MARKER,
+    `Mode: ${input.mode}`,
+    `Topic: ${topic}`,
+    `Speaker: ${singleLine(input.specialist.name, input.specialist.id)}`,
+    `Agent: ${input.specialist.id}`,
+    `WrapUp: ${input.isWrapUp ? "true" : "false"}`,
+    `Question: ${question}`,
+    HUDDLE_PROMPT_MARKER_END,
+    "",
+    body,
+  ].join("\n")
+}
+
+export type ParsedHuddlePromptMessage = {
+  mode: HuddleMode
+  modeLabel: string
+  topic: string
+  speakerName: string
+  agentId?: VirtualTeamId
+  question: string
+  isWrapUp: boolean
+  body: string
+}
+
+function inferLegacyHuddleMode(text: string): HuddleMode | null {
+  if (/Mock FDA Pre-IND/i.test(text)) return "mock-fda-pre-ind"
+  if (/Mock FDA Type C/i.test(text)) return "mock-fda-type-c"
+  if (/Mock EMA Scientific Advice/i.test(text)) return "mock-ema-sa"
+  if (/short team huddle|live team huddle/i.test(text)) return "strategy"
+  return null
+}
+
+function parseLegacyHuddlePromptMessage(rawText: string): ParsedHuddlePromptMessage | null {
+  if (!rawText.trimStart().startsWith("You are ")) return null
+  if (!/read-only Plan mode/i.test(rawText) || !/^Meeting topic:/m.test(rawText)) return null
+  const mode = inferLegacyHuddleMode(rawText)
+  if (!mode) return null
+  const speakerMatch = rawText.match(/^You are (.+?) \(([a-z0-9-]+)\) · /m)
+  const agentId = speakerMatch && isVirtualTeamId(speakerMatch[2]) ? speakerMatch[2] : undefined
+  const member = agentId ? getVirtualTeamMember(agentId) : undefined
+  const speakerName = singleLine(speakerMatch?.[1] ?? member?.name ?? "Specialist", "Specialist")
+  const topic = singleLine(rawText.match(/^Meeting topic:\s*(.+)$/m)?.[1] ?? "", "Team Huddle")
+  const question = singleLine(rawText.match(/^Current question from the user:\s*(.+)$/m)?.[1] ?? "", topic)
+  const isWrapUp = /closing this/i.test(rawText) || agentId === "director"
+  return {
+    mode,
+    modeLabel: huddleModeExportName(mode),
+    topic,
+    speakerName,
+    agentId,
+    question,
+    isWrapUp,
+    body: rawText,
+  }
+}
+
+export function parseHuddlePromptMessage(rawText: string): ParsedHuddlePromptMessage | null {
+  if (!rawText) return null
+  const match = rawText.match(
+    /^\s*\[OpenBio Team Huddle\]\r?\n([\s\S]*?)\r?\n\[\/OpenBio Team Huddle\](?:\r?\n)*/,
+  )
+  if (!match) return parseLegacyHuddlePromptMessage(rawText)
+  const header = match[1] ?? ""
+  const field = (key: string) => header.match(new RegExp(`^${key}:\\s*(.*)$`, "mi"))?.[1]?.trim()
+  const modeRaw = field("Mode")
+  const mode: HuddleMode =
+    modeRaw === "mock-fda-pre-ind" ||
+    modeRaw === "mock-fda-type-c" ||
+    modeRaw === "mock-ema-sa" ||
+    modeRaw === "strategy"
+      ? modeRaw
+      : (inferLegacyHuddleMode(header) ?? "strategy")
+  const topic = singleLine(field("Topic") ?? "", "Team Huddle")
+  const agentRaw = field("Agent")
+  const agentId = agentRaw && isVirtualTeamId(agentRaw) ? agentRaw : undefined
+  const speakerName = singleLine(
+    field("Speaker") ?? (agentId ? getVirtualTeamMember(agentId)?.name : undefined) ?? "Specialist",
+    "Specialist",
+  )
+  const question = singleLine(field("Question") ?? "", topic)
+  const isWrapUp = /^true$/i.test(field("WrapUp") ?? "") || agentId === "director"
+  return {
+    mode,
+    modeLabel: huddleModeExportName(mode),
+    topic,
+    speakerName,
+    agentId,
+    question,
+    isWrapUp,
+    body: rawText.slice(match[0].length).trim(),
+  }
+}
 
 export type BuildHuddleTurnPromptInput = {
   topic: string
@@ -167,7 +289,16 @@ export function buildHuddleTurnPrompt(input: BuildHuddleTurnPromptInput): string
     `Use only valid OpenBio Virtual Team specialist IDs: ${VALID_AGENT_IDS.join(", ")}.`,
     "Omit an action item rather than inventing an owner when no specialist is implied.",
   )
-  return lines.join("\n")
+  return formatHuddlePromptEnvelope(
+    {
+      mode,
+      topic,
+      specialist: input.specialist,
+      question: userMessage || topic,
+      isWrapUp: wrapUp,
+    },
+    lines.join("\n"),
+  )
 }
 
 export type HuddleTurnExecution = {
@@ -365,6 +496,76 @@ export function buildHuddleActionPrompt(item: SpecialistActionItem) {
   const owner = member ? `${member.name} (${item.agentId})` : item.agentId
   const detail = item.detail && item.detail !== item.title ? ` — ${item.detail}` : ""
   return `Huddle action item for ${owner} [${item.priority}]: ${item.title}${detail}`
+}
+
+export type FormatHuddleMinutesInput = {
+  mode: HuddleMode
+  topic: string
+  participants: readonly (VirtualTeamId | string)[]
+  entries: readonly HuddleTranscriptEntry[]
+  actionItems: readonly SpecialistActionItem[]
+}
+
+function formatHuddleTimestamp(timestamp: number) {
+  if (!Number.isFinite(timestamp)) return "—"
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return "—"
+  return `${date.toISOString().replace("T", " ").slice(0, 16)} UTC`
+}
+
+export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): string {
+  const modeLabel = huddleModeExportName(input.mode)
+  const topic = singleLine(input.topic, "Team Huddle")
+  const participants = input.participants
+    .map((id) => {
+      const member = getVirtualTeamMember(id)
+      return member ? `${member.name} · ${member.title} (${member.id})` : singleLine(String(id))
+    })
+    .join(", ")
+  const lines: string[] = [
+    `# Team Huddle Minutes — ${modeLabel}`,
+    "",
+    `- **Mode:** ${modeLabel}`,
+    `- **Topic:** ${topic}`,
+    `- **Participants:** ${participants || "—"}`,
+    `- **Turns:** ${input.entries.length}`,
+    "",
+    "## Transcript",
+    "",
+  ]
+  if (input.entries.length === 0) {
+    lines.push("_No transcript turns recorded._", "")
+  } else {
+    for (const entry of input.entries) {
+      const member =
+        entry.role === "specialist" && entry.agentId ? getVirtualTeamMember(entry.agentId) : undefined
+      const speaker =
+        entry.role === "specialist" && entry.agentId
+          ? member
+            ? `${member.name} · ${member.title} (${member.id})`
+            : `${entry.speakerName} (${entry.agentId})`
+          : entry.speakerName || "You"
+      lines.push(
+        `### ${formatHuddleTimestamp(entry.timestamp)} — ${speaker}`,
+        "",
+        entry.text.trim() || "—",
+        "",
+      )
+    }
+  }
+  const gapMode = isMockAgencyMode(input.mode)
+  lines.push(gapMode ? "## Prioritized Gap List" : "## Action Items", "")
+  const items = gapMode
+    ? sortSpecialistActionItemsByPriority(input.actionItems)
+    : [...input.actionItems]
+  if (items.length === 0) {
+    lines.push(gapMode ? "_No agency gaps recorded._" : "_No action items recorded._")
+  } else {
+    for (const item of items) {
+      lines.push(`- **[${item.agentId} | ${item.priority}]** ${item.title} — ${item.detail}`)
+    }
+  }
+  return `${lines.join("\n").trimEnd()}\n`
 }
 
 export { parseSpecialistActionItems as parseHuddleSpecialistActionItems }

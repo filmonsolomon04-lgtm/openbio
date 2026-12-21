@@ -1,7 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { base64Encode } from "@opencode-ai/core/util/encode"
 import { mockOpenCodeServer } from "../utils/mock-server"
 import { expectAppVisible } from "../utils/waits"
 
@@ -520,6 +521,10 @@ test.describe("OpenBio Stage 4 Team Huddle room", () => {
         "Gap List (0)",
       )
 
+      const exportButton = huddleView.locator('[data-testid="openbio-huddle-export-btn"]')
+      await expect(exportButton).toBeVisible()
+      await expect(exportButton).toBeDisabled()
+
       const challengeButton = huddleView.locator('[data-testid="openbio-huddle-run-challenge-btn"]')
       await expect(challengeButton).toBeVisible()
       await challengeButton.click()
@@ -528,6 +533,7 @@ test.describe("OpenBio Stage 4 Team Huddle room", () => {
       await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({
         timeout: 90_000,
       })
+      await expect(exportButton).toBeEnabled()
 
       expect(harness.promptRequests).toHaveLength(5)
       expect(harness.promptRequests.map((item) => item.agent)).toEqual([
@@ -554,6 +560,17 @@ test.describe("OpenBio Stage 4 Team Huddle room", () => {
         "Run the opening agency challenge against our current briefing package.",
       )
       await expect(transcript.locator('[data-testid="openbio-huddle-transcript-entry"]')).toHaveCount(6)
+
+      const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()])
+      expect(download.suggestedFilename()).toBe("openbio-team-huddle-mock-fda-pre-ind.md")
+      const downloadPath = await download.path()
+      expect(downloadPath).toBeTruthy()
+      const minutes = readFileSync(downloadPath!, "utf8")
+      expect(minutes).toContain("# Team Huddle Minutes — Mock FDA Pre-IND")
+      expect(minutes).toContain("- **Topic:** Phase 1/2 PIND Strategy Review")
+      expect(minutes).toContain("## Transcript")
+      expect(minutes).toContain("## Prioritized Gap List")
+      expect(minutes).toContain("bob-biostats")
 
       await huddleView.locator('[data-testid="openbio-huddle-tab-actions"]').click()
       await expect(huddleView.locator('[data-testid="openbio-huddle-tab-actions"]')).toContainText(
@@ -726,6 +743,99 @@ test.describe("OpenBio Stage 4 Team Huddle room", () => {
       harness.cleanup()
     }
   })
+
+  test("renders archived Huddle prompts as compact pills instead of raw prompt instructions", async ({ page }) => {
+    const archivedPrompt = [
+      "[OpenBio Team Huddle]",
+      "Mode: mock-fda-pre-ind",
+      "Topic: Phase 1/2 PIND Strategy Review",
+      "Speaker: Sophie",
+      "Agent: sophie-reg",
+      "WrapUp: false",
+      "Question: How should we position the Phase 1/2 PIND strategy?",
+      "[/OpenBio Team Huddle]",
+      "",
+      "You are Sophie (sophie-reg) · Regulatory Affairs, serving on a Mock FDA Pre-IND Meeting Rehearsal.",
+      "Inspect relevant workspace drafts and documents in read-only Plan mode if they are present.",
+      "Meeting topic: Phase 1/2 PIND Strategy Review",
+      "Current question from the user: How should we position the Phase 1/2 PIND strategy?",
+    ].join("\n")
+    const messages = [
+      {
+        info: {
+          id: "msg_archived_huddle_user",
+          sessionID: planSessionID,
+          role: "user",
+          time: { created: Date.now() - 5_000 },
+          agent: "sophie-reg",
+          model,
+        },
+        parts: [
+          {
+            id: "prt_archived_huddle_user_text",
+            sessionID: planSessionID,
+            messageID: "msg_archived_huddle_user",
+            type: "text",
+            text: archivedPrompt,
+          },
+        ],
+      },
+      {
+        info: {
+          id: "msg_archived_huddle_assistant",
+          sessionID: planSessionID,
+          parentID: "msg_archived_huddle_user",
+          role: "assistant",
+          time: { created: Date.now() - 4_000, completed: Date.now() - 1_000 },
+          agent: "sophie-reg",
+          model,
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        },
+        parts: [
+          {
+            id: "prt_archived_huddle_assistant_text",
+            sessionID: planSessionID,
+            messageID: "msg_archived_huddle_assistant",
+            type: "text",
+            text: "Sophie challenge: the briefing needs a sharper agency question list.",
+          },
+        ],
+      },
+    ]
+    const harness = await setupHuddleHarness(page, {
+      initialSessions: [
+        {
+          id: planSessionID,
+          projectID,
+          directory: "", // replaced by the harness with its temporary directory
+          title: "Archived Team Huddle",
+          agent: "plan",
+          time: { created: Date.now() - 10_000, updated: Date.now() - 1_000 },
+        },
+      ],
+      messagesBySession: { [planSessionID]: messages },
+    })
+    try {
+      await page.goto(`/${base64Encode(harness.directory)}/session/${planSessionID}`)
+      await expectAppVisible(page.locator('[data-component="openbio-composer"]'))
+
+      const bubble = page.locator("[data-openbio-huddle-message]")
+      await expect(bubble).toBeVisible()
+      await expect(bubble.locator('[data-testid="openbio-huddle-archived-pill"]')).toContainText(
+        "Team Huddle · Mock FDA Pre-IND · Phase 1/2 PIND Strategy Review",
+      )
+      await expect(bubble.locator('[data-testid="openbio-huddle-archived-focus"]')).toHaveText(
+        "How should we position the Phase 1/2 PIND strategy?",
+      )
+      await expect(bubble).toContainText("To Sophie")
+      await expect(bubble).not.toContainText("You are Sophie")
+      await expect(bubble).not.toContainText("[OpenBio Team Huddle]")
+      expect(harness.externalRequests).toEqual([])
+    } finally {
+      harness.cleanup()
+    }
+  })
 })
 
 type HuddleHarnessOptions = {
@@ -733,11 +843,18 @@ type HuddleHarnessOptions = {
   handsFreeStub?: boolean
   voiceTranscript?: string
   transcribeDelayMs?: number
+  initialSessions?: Array<{ id: string } & Record<string, unknown>>
+  messagesBySession?: Record<string, unknown[]>
 }
 
 async function setupHuddleHarness(page: Page, options: HuddleHarnessOptions = {}) {
   const directory = mkdtempSync(join(tmpdir(), "openbio-vt4-2-e2e-"))
-  const sessions: Array<{ id: string } & Record<string, unknown>> = []
+  const sessions: Array<{ id: string } & Record<string, unknown>> = (options.initialSessions ?? []).map(
+    (session) => ({
+      ...session,
+      directory,
+    }),
+  )
   const pendingEvents: Array<{ directory: string; payload: Record<string, unknown> }> = []
   const promptRequests: Array<{ sessionID: string; agent?: string; text: string }> = []
   const speakRequests: Array<{ agentId?: string; text?: string }> = []
@@ -825,7 +942,7 @@ async function setupHuddleHarness(page: Page, options: HuddleHarnessOptions = {}
       default: model,
     },
     sessions,
-    pageMessages: () => ({ items: [] }),
+    pageMessages: (sessionID) => ({ items: options.messagesBySession?.[sessionID] ?? [] }),
     events: () => pendingEvents.splice(0),
     eventRetry: 16,
     fileList: () => [],
