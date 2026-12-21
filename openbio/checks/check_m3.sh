@@ -81,4 +81,15 @@ else
 fi
 rm -f "$snapshot_before" "$snapshot_after"
 
+if [ -n "$session_id" ]; then
+  delete_code=$(curl -s --max-time 5 --noproxy '*' -u "opencode:$PW" \
+    -o /dev/null -w "%{http_code}" -X DELETE \
+    "http://127.0.0.1:4096/session/$session_id" 2>/dev/null || echo 000)
+  if [ "$delete_code" = "200" ]; then
+    pass "temporary m3-store-isolation probe session deleted"
+  else
+    fail "temporary m3-store-isolation probe session cleanup (HTTP $delete_code)"
+  fi
+fi
+
 exit "$FAIL"

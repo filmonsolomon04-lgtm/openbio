@@ -270,10 +270,10 @@ rm -f "$row3_log"
 row4_log=$(mktemp)
 E2E_PORT="${PLAYWRIGHT_PORT:-3000}"
 if (cd "$APP" && PLAYWRIGHT_PORT="$E2E_PORT" PLAYWRIGHT_WORKERS=1 \
-  bun run test:e2e e2e/openbio/virtual-team-drawer.spec.ts e2e/openbio/virtual-team-stream.spec.ts) >"$row4_log" 2>&1; then
-  pass "Playwright Virtual Team drawer and stream attribution E2E specs (port $E2E_PORT)"
+  bun run test:e2e e2e/openbio/virtual-team-drawer.spec.ts e2e/openbio/virtual-team-stream.spec.ts e2e/openbio/virtual-team-home-history.spec.ts) >"$row4_log" 2>&1; then
+  pass "Playwright Virtual Team home, History, drawer, and stream E2E specs (port $E2E_PORT)"
 else
-  fail "Playwright Virtual Team drawer and stream attribution E2E specs (port $E2E_PORT)"
+  fail "Playwright Virtual Team home, History, drawer, and stream E2E specs (port $E2E_PORT)"
   tail -n 100 "$row4_log"
 fi
 rm -f "$row4_log"

@@ -1875,3 +1875,501 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   color: #7e8790;
   font-style: italic;
 }
+
+/* VT1.5: Virtual Team home centerpiece and full-width History view. */
+[data-component="openbio-rail"] .openbio-rail-action[data-active] {
+  background-color: rgba(201, 167, 90, 0.16);
+  color: #ffffff;
+}
+
+.openbio-team-home {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 28px;
+}
+
+.openbio-team-home-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.openbio-team-home-header h2 {
+  margin: 0;
+  font-family: var(--openbio-serif);
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.018em;
+  color: #09151c;
+}
+
+.openbio-team-home-header span {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #7e8790;
+  text-align: right;
+}
+
+.openbio-home-lead {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid #dce3e7;
+  border-radius: 12px;
+  background: #f8f9fb;
+  padding: 14px 16px;
+}
+
+.openbio-home-lead-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.openbio-home-lead-name {
+  font-family: var(--openbio-serif);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: #09151c;
+}
+
+.openbio-home-lead-copy {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #444c54;
+}
+
+.openbio-home-brief {
+  width: auto !important;
+  flex-shrink: 0;
+  min-width: 112px;
+  padding: 0 16px;
+}
+
+.openbio-home-team-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.openbio-home-specialist {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid #e2e5e9;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 12px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.openbio-home-specialist:hover,
+.openbio-home-specialist:focus-visible {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  box-shadow: 0 2px 8px rgba(9, 21, 28, 0.05);
+  outline: none;
+}
+
+.openbio-home-specialist[data-selected] {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  box-shadow: 0 0 0 2px rgba(201, 167, 90, 0.12);
+}
+
+.openbio-home-specialist-top {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.openbio-home-specialist-top .openbio-team-card-name {
+  min-width: 0;
+  flex: 1;
+}
+
+.openbio-home-review-tag {
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: rgba(27, 52, 64, 0.07);
+  padding: 1px 6px;
+  color: #1b3440;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.openbio-home-multiselect {
+  display: flex;
+  align-self: flex-end;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #c9a75a;
+  border-radius: 10px;
+  background: #faf6ec;
+  padding: 8px 12px;
+}
+
+.openbio-home-multiselect-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1b3440;
+  white-space: nowrap;
+}
+
+.openbio-home-multiselect .openbio-team-primary-action {
+  width: auto;
+  min-width: 164px;
+  padding: 0 14px;
+}
+
+.openbio-history-view {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background: #ffffff;
+  color: #09151c;
+}
+
+.openbio-history-header {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 30px 40px 0;
+}
+
+.openbio-history-kicker {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #7e8790;
+}
+
+.openbio-history-heading h1 {
+  margin: 2px 0 0;
+  font-family: var(--openbio-serif);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: #09151c;
+}
+
+.openbio-history-heading p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #444c54;
+}
+
+.openbio-history-new-session {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 1px solid #1b3440;
+  border-radius: 8px;
+  background: #1b3440;
+  padding: 0 14px;
+  color: #ffffff;
+  font-family: var(--openbio-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.openbio-history-new-session:hover,
+.openbio-history-new-session:focus-visible {
+  background: #122c38;
+  outline: none;
+}
+
+.openbio-history-toolbar {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 40px 14px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.openbio-history-search {
+  display: flex;
+  height: 38px;
+  min-width: 260px;
+  max-width: 640px;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #dce3e7;
+  border-radius: 10px;
+  background: #f8f9fb;
+  padding: 0 10px 0 12px;
+  color: #7e8790;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    background-color 120ms ease;
+}
+
+.openbio-history-search:focus-within {
+  border-color: #c9a75a;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(201, 167, 90, 0.14);
+}
+
+.openbio-history-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: #09151c;
+  font-family: var(--openbio-sans);
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+}
+
+.openbio-history-search input::placeholder {
+  color: #8b979f;
+}
+
+.openbio-history-search-clear {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: #7e8790;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.openbio-history-search-clear:hover,
+.openbio-history-search-clear:focus-visible {
+  background: rgba(27, 52, 64, 0.08);
+  color: #1b3440;
+  outline: none;
+}
+
+.openbio-history-scope {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid #e2e5e9;
+  border-radius: 9999px;
+  background: #ffffff;
+  padding: 2px;
+}
+
+.openbio-history-scope button {
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  padding: 6px 12px;
+  color: #7e8790;
+  font-family: var(--openbio-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.openbio-history-scope button:hover,
+.openbio-history-scope button:focus-visible {
+  color: #1b3440;
+  outline: none;
+}
+
+.openbio-history-scope button.openbio-history-scope-active {
+  background: #1b3440;
+  color: #ffffff;
+}
+
+.openbio-history-body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 40px 48px;
+}
+
+.openbio-history-group {
+  margin-top: 18px;
+}
+
+.openbio-history-group h2 {
+  margin: 0 0 8px 4px;
+  font-family: var(--openbio-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7e8790;
+}
+
+.openbio-history-group-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.openbio-history-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.openbio-history-row:hover,
+.openbio-history-row:focus-visible {
+  border-color: #e2e5e9;
+  background: #f8f9fb;
+  outline: none;
+}
+
+.openbio-history-monogram {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(201, 167, 90, 0.25);
+  border-radius: 6px;
+  background: #1b3440;
+  color: #c9a75a;
+  font-family: var(--openbio-serif);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.openbio-history-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.openbio-history-row-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #09151c;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.openbio-history-row-project {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #7e8790;
+}
+
+.openbio-history-row-time {
+  flex-shrink: 0;
+  padding-top: 2px;
+  font-family: var(--openbio-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 16px;
+  color: #7e8790;
+  white-space: nowrap;
+}
+
+.openbio-history-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 64px 20px;
+  text-align: center;
+}
+
+.openbio-history-empty-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #09151c;
+}
+
+@media (max-width: 980px) {
+  .openbio-home-team-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .openbio-team-home-header,
+  .openbio-home-lead,
+  .openbio-history-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .openbio-team-home-header span {
+    text-align: left;
+  }
+
+  .openbio-home-team-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .openbio-history-header,
+  .openbio-history-toolbar,
+  .openbio-history-body {
+    padding-inline: 20px;
+  }
+}

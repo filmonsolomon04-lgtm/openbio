@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import type { OpenBioPairController } from "./pair"
 import {
@@ -8,6 +8,7 @@ import {
   requestPromptFocus,
   requestVirtualTeamConsult,
   useTeamDrawer,
+  useTeamSelection,
 } from "./virtual-team-state"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
 import {
@@ -15,6 +16,7 @@ import {
   getVirtualTeamMember,
   getVirtualTeamMembers,
   VIRTUAL_TEAM_MEMBERS,
+  VIRTUAL_TEAM_SUBTITLE,
   type VirtualTeamConsult,
   type VirtualTeamId,
   type VirtualTeamMember,
@@ -58,37 +60,25 @@ export function OpenBioTeamToggle() {
 
 export function OpenBioTeamDrawer() {
   const drawer = useTeamDrawer()
-  const [selected, setSelected] = createSignal<VirtualTeamId[]>([])
+  const selection = useTeamSelection()
   const director = getVirtualTeamMember("director")!
   const core = VIRTUAL_TEAM_MEMBERS.filter((member) => member.group === "core")
   const review = VIRTUAL_TEAM_MEMBERS.filter((member) => member.group === "review")
   const utility = VIRTUAL_TEAM_MEMBERS.filter((member) => member.group === "utility")
 
   const selectedIds = createMemo(() =>
-    VIRTUAL_TEAM_MEMBERS.filter((member) => member.group !== "director" && selected().includes(member.id)).map(
+    VIRTUAL_TEAM_MEMBERS.filter((member) => member.group !== "director" && selection.selected().includes(member.id)).map(
       (member) => member.id,
     ),
   )
 
   const close = () => {
-    setSelected([])
     drawer.close()
   }
 
-  const toggleSelected = (id: VirtualTeamId) => {
-    setSelected((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-    )
-  }
-
   const choose = (consult: VirtualTeamConsult) => {
-    setSelected([])
     void requestVirtualTeamConsult(consult)
   }
-
-  createEffect(() => {
-    if (!drawer.open()) setSelected([])
-  })
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -115,7 +105,7 @@ export function OpenBioTeamDrawer() {
           <header class="openbio-team-drawer-header">
             <div class="min-w-0">
               <h2>Virtual Team</h2>
-              <p>AI Agents · Read-only advisory · Drafts for human review</p>
+              <p>{VIRTUAL_TEAM_SUBTITLE}</p>
             </div>
             <button
               type="button"
@@ -158,9 +148,9 @@ export function OpenBioTeamDrawer() {
                   {(member) => (
                     <SpecialistCard
                       member={member}
-                      selected={selected().includes(member.id)}
+                      selected={selection.selected().includes(member.id)}
                       onSelect={() => choose({ kind: "specialists", ids: [member.id] })}
-                      onToggle={() => toggleSelected(member.id)}
+                      onToggle={() => selection.toggle(member.id)}
                     />
                   )}
                 </For>
@@ -174,9 +164,9 @@ export function OpenBioTeamDrawer() {
                   {(member) => (
                     <SpecialistCard
                       member={member}
-                      selected={selected().includes(member.id)}
+                      selected={selection.selected().includes(member.id)}
                       onSelect={() => choose({ kind: "specialists", ids: [member.id] })}
-                      onToggle={() => toggleSelected(member.id)}
+                      onToggle={() => selection.toggle(member.id)}
                     />
                   )}
                 </For>
@@ -210,8 +200,8 @@ export function OpenBioTeamDrawer() {
                       <input
                         type="checkbox"
                         aria-label={`Select ${member.name} for combined review`}
-                        checked={selected().includes(member.id)}
-                        onChange={() => toggleSelected(member.id)}
+                        checked={selection.selected().includes(member.id)}
+                        onChange={() => selection.toggle(member.id)}
                       />
                     </label>
                   </div>
@@ -234,7 +224,7 @@ export function OpenBioTeamDrawer() {
                 type="button"
                 data-action="openbio-clear-selected"
                 class="openbio-team-link"
-                onClick={() => setSelected([])}
+                onClick={() => selection.clear()}
               >
                 Clear
               </button>

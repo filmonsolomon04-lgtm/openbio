@@ -32,6 +32,7 @@ export type VirtualTeamMember = {
 }
 
 export const VIRTUAL_TEAM_DISCLAIMER = "AI Agent · Draft for Human Review"
+export const VIRTUAL_TEAM_SUBTITLE = "AI Agents · Read-only advisory · Drafts for human review"
 
 export const VIRTUAL_TEAM_GROUPS = [
   { id: "director", label: "Project Lead", count: 1 },

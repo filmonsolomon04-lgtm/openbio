@@ -1,10 +1,11 @@
 import { createSignal } from "solid-js"
-import { getVirtualTeamMembers, normalizeConsult, type VirtualTeamConsult } from "./virtual-team"
+import { getVirtualTeamMembers, normalizeConsult, type VirtualTeamConsult, type VirtualTeamId } from "./virtual-team"
 
 export const DEFAULT_CONSULT_SCOPE = "default"
 const STORAGE_PREFIX = "openbio.consult."
 
 const [drawerOpen, setDrawerOpen] = createSignal(false)
+const [teamSelection, setTeamSelection] = createSignal<VirtualTeamId[]>([])
 const [activeScope, setActiveScopeSignal] = createSignal<string>(DEFAULT_CONSULT_SCOPE)
 const [revision, setRevision] = createSignal(0)
 const [pendingFocus, setPendingFocus] = createSignal(false)
@@ -93,6 +94,17 @@ export function useTeamDrawer() {
   }
 }
 
+export function useTeamSelection() {
+  return {
+    selected: teamSelection,
+    toggle: (id: VirtualTeamId) =>
+      setTeamSelection((current) =>
+        current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+      ),
+    clear: () => setTeamSelection([]),
+  }
+}
+
 export function requestPromptFocus() {
   setPendingFocus(true)
   setFocusRevision((value) => value + 1)
@@ -119,6 +131,7 @@ export function registerConsultActivator(next: ConsultActivator) {
 export async function requestVirtualTeamConsult(consult: VirtualTeamConsult) {
   const normalized = normalizeConsult(consult)
   if (!normalized) return
+  setTeamSelection([])
   writeConsult(activeScope(), normalized)
   setDrawerOpen(false)
   if (activator) await activator(normalized)

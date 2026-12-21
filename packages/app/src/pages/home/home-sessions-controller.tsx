@@ -38,12 +38,13 @@ export type HomeSessionGroup = {
 
 export type OpenSessionOptions = { background?: boolean }
 
-export function createHomeSessionsController(home: HomeController) {
+export function createHomeSessionsController(home: HomeController, options?: { allProjects?: boolean }) {
   const tabs = useTabs()
   const command = useCommand()
   const dialog = useDialog()
   const language = useLanguage()
   const projectDirectories = createMemo(() => {
+    if (options?.allProjects) return home.project.list().flatMap(directories)
     const project = home.project.selected()
     if (!project) return home.project.list().flatMap(directories)
     return directories(project)

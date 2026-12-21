@@ -1,5 +1,5 @@
-import { DateTime } from "luxon"
 import { For, Show, type Accessor } from "solid-js"
+import { useLocation, useNavigate } from "@solidjs/router"
 import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
 import { ProjectAvatar } from "@opencode-ai/ui/v2/project-avatar-v2"
@@ -7,32 +7,26 @@ import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import { useDirectoryPicker } from "@/components/directory-picker"
 import { OpenBioMark, OpenBioWordmark } from "@/components/openbio-wordmark"
 import { useSettingsCommand } from "@/components/settings-dialog"
-import { getProjectAvatarVariant, useLayout } from "@/context/layout"
+import { getProjectAvatarVariant } from "@/context/layout"
 import { useLanguage } from "@/context/language"
 import { ServerConnection } from "@/context/server"
 import { createHomeController } from "@/pages/home/home-controller"
-import { createHomeSessionsController } from "@/pages/home/home-sessions-controller"
 import { displayName, getProjectAvatarSource, homeProjectDirectories } from "@/pages/layout/helpers"
 import { pathKey } from "@/utils/path-key"
 
-const RECENT_LIMIT = 7
-
 export function OpenBioRail(props: { opened: Accessor<boolean>; onToggle: () => void }) {
   const home = createHomeController()
-  const sessions = createHomeSessionsController(home)
-  const layout = useLayout()
   const language = useLanguage()
   const pickDirectory = useDirectoryPicker()
   const openSettings = useSettingsCommand()
+  const location = useLocation()
+  const navigate = useNavigate()
 
   const activeProject = () => home.project.newSession()
   const activeDirectory = () => activeProject()?.worktree
+  const historyActive = () => location.pathname === "/history"
 
   const isActive = (directory: string) => pathKey(activeDirectory() ?? "") === pathKey(directory)
-  const isActiveSession = (id: string) => {
-    const route = layout.route()
-    return route.type === "session" && route.sessionId === id
-  }
 
   const openProject = () => {
     const conn = home.server.focused() ?? home.server.list()[0]
@@ -59,16 +53,6 @@ export function OpenBioRail(props: { opened: Accessor<boolean>; onToggle: () => 
     home.selection.set({ server: ServerConnection.key(conn), directory })
     home.project.openProjectNewSession(conn, directory)
   }
-
-  const recents = () => {
-    const directory = activeDirectory()
-    const records = sessions.data.searchRecords()
-    if (!directory) return records.slice(0, RECENT_LIMIT)
-    const key = pathKey(directory)
-    return records.filter((record) => pathKey(record.session.directory) === key).slice(0, RECENT_LIMIT)
-  }
-
-  const timestamp = (value: number) => DateTime.fromMillis(value).toFormat("LLL d, HH:mm")
 
   return (
     <aside
@@ -105,6 +89,26 @@ export function OpenBioRail(props: { opened: Accessor<boolean>; onToggle: () => 
               <IconV2 name="plus" size="small" />
               <span>{language.t("command.session.new")}</span>
             </button>
+            <button
+              type="button"
+              data-openbio-nav-history
+              data-action="openbio-history"
+              data-active={historyActive() ? "" : undefined}
+              class="openbio-rail-action"
+              aria-current={historyActive() ? "page" : undefined}
+              onClick={() => navigate("/history")}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 8a5.5 5.5 0 1 0 1.61-3.89L2.5 5.5M2.5 2.5v3h3M8 5v3.25l2.1 1.25"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>History</span>
+            </button>
             <button type="button" data-action="openbio-open-project" class="openbio-rail-action" onClick={openProject}>
               <IconV2 name="folder-add-left" size="small" />
               <span>{language.t("command.project.open")}</span>
@@ -112,31 +116,7 @@ export function OpenBioRail(props: { opened: Accessor<boolean>; onToggle: () => 
           </div>
 
           <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2">
-            <div class="openbio-rail-label">Recents</div>
-            <Show
-              when={recents().length > 0}
-              fallback={<div class="openbio-rail-empty">No sessions yet</div>}
-            >
-              <For each={recents()}>
-                {(record) => (
-                  <button
-                    type="button"
-                    data-component="openbio-rail-recent"
-                    data-active={isActiveSession(record.session.id) ? "" : undefined}
-                    class="openbio-rail-row"
-                    title={record.session.title}
-                    onClick={() => sessions.session.open(record.session)}
-                  >
-                    <span class="min-w-0 flex-1 truncate text-left">{record.session.title || "Untitled session"}</span>
-                    <span class="openbio-rail-time">
-                      {timestamp(record.session.time.updated ?? record.session.time.created)}
-                    </span>
-                  </button>
-                )}
-              </For>
-            </Show>
-
-            <div class="openbio-rail-label mt-3">{language.t("home.projects")}</div>
+            <div class="openbio-rail-label">{language.t("home.projects")}</div>
             <Show when={home.project.list().length > 0} fallback={<div class="openbio-rail-empty">No projects open</div>}>
               <For each={home.project.list()}>
                 {(project) => {

@@ -632,41 +632,17 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(page.getByText(/PLAN_HISTORY_MARKER/)).toHaveCount(0)
       await expect.poll(async () => (await draftEditor.innerText()).trim()).toBe("")
 
-      // The six real workflow cards render below the prompt and sit above the activity panel.
-      const workflow = page.locator('[data-component="openbio-workflow-hub"]')
-      await expect(workflow.getByRole("heading", { name: "Drug Development Workflows" })).toBeVisible()
-      const cards = workflow.locator('[data-component="openbio-workflow-card"]')
-      await expect(cards).toHaveCount(6)
-      await expect(cards.filter({ hasText: "Clinical & Safety" })).toHaveCount(1)
-      await expect(cards.filter({ hasText: "Dossier Audit & Gap Check" })).toHaveCount(1)
-      const recentPanel = page.locator('[data-component="openbio-recent-sessions"]')
-      await expect(recentPanel.getByText("Recent Sessions", { exact: true })).toBeVisible()
-      const workflowBox = await workflow.boundingBox()
-      const recentBox = await recentPanel.boundingBox()
-      expect(workflowBox).not.toBeNull()
-      expect(recentBox).not.toBeNull()
-      expect(recentBox!.y).toBeGreaterThan(workflowBox!.y + workflowBox!.height - 1)
-      const recentAgent = recentPanel
-        .locator('[data-component="openbio-recent-session"]')
-        .filter({ hasText: "Agent session" })
-      await expect(recentAgent.locator('[data-component="openbio-recent-time"]')).toBeVisible()
-
-      // A workflow card pre-fills the prompt and focuses it without submitting.
-      let promptRequests = 0
-      const countPromptRequest = (request: import("@playwright/test").Request) => {
-        const url = new URL(request.url())
-        if (request.method() === "POST" && /\/prompt_async$/.test(url.pathname)) promptRequests++
-      }
-      page.on("request", countPromptRequest)
-      const createdBeforeWorkflow = created.length
-      await cards.filter({ hasText: "Dossier Audit & Gap Check" }).click()
-      await expect(draftEditor).toBeFocused()
-      await expect(draftEditor).toContainText("Help me audit this dossier for gaps")
-      expect(promptRequests).toBe(0)
-      expect(created.length).toBe(createdBeforeWorkflow)
-      page.off("request", countPromptRequest)
-      await draftEditor.fill("")
-      await expect.poll(async () => (await draftEditor.innerText()).trim()).toBe("")
+      // The New Session page shows the Virtual Team centerpiece, not the old workflow presets or recent box.
+      const teamHome = page.locator("[data-openbio-team-home]")
+      await expect(teamHome).toBeVisible()
+      await expect(teamHome.getByRole("heading", { name: "Your Virtual Team" })).toBeVisible()
+      await expect(teamHome.locator("[data-openbio-home-specialist]")).toHaveCount(9)
+      await expect(teamHome.locator("[data-component='openbio-home-lead']")).toContainText("Elena · Project Director")
+      await expect(page.locator('[data-component="openbio-workflow-hub"]')).toHaveCount(0)
+      await expect(page.locator('[data-component="openbio-workflow-card"]')).toHaveCount(0)
+      await expect(page.locator('[data-component="openbio-recent-sessions"]')).toHaveCount(0)
+      await expect(rail.locator("[data-openbio-nav-history]")).toContainText("History")
+      await expect(rail.locator("[data-component='openbio-rail-recent']")).toHaveCount(0)
 
       // Switching mode on the draft stays on the fresh session instead of reopening the old pair.
       const draftChat = draftRoot.locator('button[data-openbio-mode="chat"]')
