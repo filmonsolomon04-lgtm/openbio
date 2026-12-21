@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js"
 import { createStore } from "solid-js/store"
 import { isVirtualTeamAgent } from "./virtual-team"
 import {
@@ -185,8 +186,150 @@ const defaultDeps: VoiceControllerDeps = {
   revokeObjectURL: (url) => URL.revokeObjectURL(url),
 }
 
+type AudioMeter = {
+  stop: () => void
+}
+
+let sharedAudioContext: AudioContext | null = null
+
+function resolveAudioContextCtor(): typeof AudioContext | undefined {
+  if (typeof globalThis === "undefined") return undefined
+  const candidate = globalThis as typeof globalThis & { webkitAudioContext?: typeof AudioContext }
+  return candidate.AudioContext ?? candidate.webkitAudioContext
+}
+
+function getSharedAudioContext(ctor: typeof AudioContext): AudioContext | undefined {
+  try {
+    if (!sharedAudioContext || sharedAudioContext.state === "closed") {
+      sharedAudioContext = new ctor()
+    }
+    const context = sharedAudioContext
+    if (context.state === "suspended" && typeof context.resume === "function") {
+      void context.resume().catch(() => {})
+    }
+    return context
+  } catch {
+    sharedAudioContext = null
+    return undefined
+  }
+}
+
+function clampLevel(value: number) {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(1, value))
+}
+
+export function syntheticSpeechLevel(elapsedMs: number) {
+  const time = Math.max(0, elapsedMs)
+  const syllable = Math.abs(Math.sin(time * 0.0125) * Math.sin(time * 0.0057 + 0.9))
+  const inflection = 0.55 + 0.45 * Math.sin(time * 0.0023 + 0.4)
+  return clampLevel(0.1 + 0.62 * syllable * inflection)
+}
+
+function createAudioMeter(
+  audio: SpeechAudioElement,
+  setLevel: (level: number) => void,
+): AudioMeter {
+  let stopped = false
+  let frame: number | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let source: MediaElementAudioSourceNode | null = null
+  let analyser: AnalyserNode | null = null
+  let samples: Uint8Array | null = null
+  let hasSignal = false
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now()
+
+  try {
+    const Ctor = resolveAudioContextCtor()
+    if (Ctor && typeof audio === "object" && audio !== null) {
+      const context = getSharedAudioContext(Ctor)
+      if (context) {
+        source = context.createMediaElementSource(audio as unknown as HTMLMediaElement)
+        analyser = context.createAnalyser()
+        analyser.fftSize = 256
+        analyser.smoothingTimeConstant = 0.65
+        source.connect(analyser)
+        analyser.connect(context.destination)
+        samples = new Uint8Array(analyser.fftSize)
+      }
+    }
+  } catch {
+    try {
+      source?.disconnect()
+    } catch {}
+    try {
+      analyser?.disconnect()
+    } catch {}
+    source = null
+    analyser = null
+    samples = null
+  }
+
+  const readAnalyserLevel = () => {
+    if (!analyser || !samples) return 0
+    try {
+      analyser.getByteTimeDomainData(samples as Uint8Array<ArrayBuffer>)
+      let sum = 0
+      for (let index = 0; index < samples.length; index++) {
+        const centered = (samples[index]! - 128) / 128
+        sum += centered * centered
+      }
+      const rms = Math.sqrt(sum / samples.length)
+      return clampLevel(rms * 3.4)
+    } catch {
+      return 0
+    }
+  }
+
+  const elapsed = () => (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt
+
+  const tick = () => {
+    if (stopped) return
+    const synthetic = syntheticSpeechLevel(elapsed())
+    const measured = analyser ? readAnalyserLevel() : 0
+    if (measured > 0.025) hasSignal = true
+    setLevel(analyser && hasSignal ? measured : synthetic)
+    schedule()
+  }
+
+  const schedule = () => {
+    if (stopped) return
+    if (typeof requestAnimationFrame === "function") {
+      frame = requestAnimationFrame(tick)
+      return
+    }
+    timer = setTimeout(tick, 50)
+  }
+
+  schedule()
+
+  return {
+    stop() {
+      if (stopped) return
+      stopped = true
+      if (frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame)
+      if (timer !== null) clearTimeout(timer)
+      frame = null
+      timer = null
+      try {
+        source?.disconnect()
+      } catch {}
+      try {
+        analyser?.disconnect()
+      } catch {}
+      source = null
+      analyser = null
+      samples = null
+      setLevel(0)
+    },
+  }
+}
+
 export function createVoiceController(overrides: Partial<VoiceControllerDeps> = {}) {
   const deps: VoiceControllerDeps = { ...defaultDeps, ...overrides }
+  const [audioLevel, setAudioLevel] = createSignal(0)
+  const [activeAgent, setActiveAgent] = createSignal<string | null>(null)
+  let levelMeter: AudioMeter | null = null
   const [state, setState] = createStore<VoiceState>({
     status: null,
     statusLoading: false,
@@ -200,6 +343,20 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
 
   let statusRequest: Promise<VoiceStatus> | null = null
   let session: ActiveSession | null = null
+
+  function stopLevelMeter() {
+    const current = levelMeter
+    levelMeter = null
+    current?.stop()
+    setAudioLevel(0)
+  }
+
+  function startLevelMeter(audio: SpeechAudioElement) {
+    stopLevelMeter()
+    levelMeter = createAudioMeter(audio, (level) => {
+      if (levelMeter) setAudioLevel(level)
+    })
+  }
 
   function setAutoSpeak(enabled: boolean) {
     const next = Boolean(enabled)
@@ -292,6 +449,8 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     const current = session
     session = null
     if (current) disposeSession(current)
+    stopLevelMeter()
+    setActiveAgent(null)
     setState("activeKey", null)
     setState("playbackPhase", "idle")
     setState("playbackError", null)
@@ -300,10 +459,13 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
   function speakMessage(input: SpeakMessageInput): Promise<void> {
     stopSpeaking()
     setState("autoplayNotice", null)
+    setActiveAgent(input.agentId ?? null)
 
     const cleaned = cleanTextForSpeech(input.text)
     const chunks = splitSpeechChunks(cleaned)
     if (chunks.length === 0) {
+      stopLevelMeter()
+      setActiveAgent(null)
       setState("activeKey", input.key)
       setState("playbackPhase", "idle")
       setState("playbackError", "No speakable text")
@@ -363,7 +525,10 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
               active.cancelCurrent = null
               audio.onended = null
               audio.onerror = null
-              if (active.audio === audio) active.audio = null
+              if (active.audio === audio) {
+                active.audio = null
+                stopLevelMeter()
+              }
               if (error) reject(error)
               else resolve()
             }
@@ -380,6 +545,7 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
             const onStarted = () => {
               if (!isCurrent()) return
               setState("playbackPhase", "playing")
+              startLevelMeter(audio)
               startPrefetch()
             }
 
@@ -413,6 +579,8 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
         if (isCurrent()) {
           session = null
           active.stopped = false
+          stopLevelMeter()
+          setActiveAgent(null)
           setState("activeKey", null)
           setState("playbackPhase", "idle")
           setState("playbackError", null)
@@ -426,6 +594,8 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
         active.stopped = true
         active.cancelCurrent = null
         active.audio = null
+        stopLevelMeter()
+        setActiveAgent(null)
         try {
           active.abort.abort()
         } catch {
@@ -444,6 +614,8 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
 
   return {
     state,
+    activeAudioLevel: audioLevel,
+    activeAgentId: activeAgent,
     ensureVoiceStatus,
     speakMessage,
     stopSpeaking,
@@ -456,6 +628,8 @@ const voiceController = createVoiceController()
 
 export const voiceState = voiceController.state
 export const voiceStore = voiceState
+export const activeAudioLevel = voiceController.activeAudioLevel
+export const activeAgentId = voiceController.activeAgentId
 export const autoSpeak = () => voiceState.autoSpeak
 export const setAutoSpeak = voiceController.setAutoSpeak
 export const ensureVoiceStatus = voiceController.ensureVoiceStatus

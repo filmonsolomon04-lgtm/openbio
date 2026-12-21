@@ -2,6 +2,7 @@ import { createMemo, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { useLanguage } from "@/context/language"
 import { MeetingRecordingModal, openMeetingRecordingModal } from "./meeting-recording-modal"
+import { openTeamHuddle } from "./huddle-state"
 import type { OpenBioPairController } from "./pair"
 import {
   activeConsult,
@@ -154,6 +155,17 @@ export function OpenBioTeamDrawer() {
                   onClick={() => openMeetingRecordingModal()}
                 >
                   {language.t("openbio.meeting.uploadButton")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="openbio-drawer-huddle-btn"
+                  class="openbio-team-secondary-action openbio-drawer-huddle"
+                  onClick={() => {
+                    drawer.close()
+                    openTeamHuddle()
+                  }}
+                >
+                  {language.t("openbio.huddle.openButton")}
                 </button>
               </div>
             </section>

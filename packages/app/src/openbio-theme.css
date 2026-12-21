@@ -3184,3 +3184,1079 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   background: #122c38;
   color: #ffffff;
 }
+
+/* VT4.1 Team Huddle */
+.openbio-huddle-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(9, 21, 28, 0.48);
+  backdrop-filter: blur(6px);
+}
+
+.openbio-huddle-view {
+  display: flex;
+  flex-direction: column;
+  width: min(1480px, 100%);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid #d7dee3;
+  border-radius: 18px;
+  background: #fbfcfa;
+  color: #16242b;
+  box-shadow: 0 30px 80px rgba(9, 21, 28, 0.32);
+}
+
+.openbio-huddle-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 14px 20px;
+  border-bottom: 1px solid #e2e8eb;
+  background: linear-gradient(180deg, #ffffff, #f8faf9);
+}
+
+.openbio-huddle-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.openbio-huddle-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
+  background: #1b3440;
+  color: #f3e3b6;
+}
+
+.openbio-huddle-mark svg {
+  width: 21px;
+  height: 21px;
+}
+
+.openbio-huddle-topbar h1 {
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--openbio-serif);
+  font-size: 19px;
+  line-height: 1.15;
+  color: #13252e;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-huddle-topbar-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  color: #65747c;
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+.openbio-huddle-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: #a9b4ba;
+}
+
+.openbio-huddle-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #d7c49a;
+  border-radius: 999px;
+  background: #faf5e8;
+  padding: 2px 8px;
+  color: #6d5421;
+  font-weight: 600;
+}
+
+.openbio-huddle-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.openbio-huddle-audio-toggle,
+.openbio-huddle-leave {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #cfd8dd;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 0 11px;
+  color: #263b45;
+  font-family: var(--openbio-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.openbio-huddle-audio-toggle:hover,
+.openbio-huddle-audio-toggle:focus-visible,
+.openbio-huddle-leave:hover,
+.openbio-huddle-leave:focus-visible {
+  border-color: #9fb0b8;
+  background: #f4f7f7;
+  outline: none;
+}
+
+.openbio-huddle-audio-toggle-on {
+  border-color: #b9a26e;
+  background: #faf5e8;
+  color: #5f471a;
+}
+
+.openbio-huddle-audio-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #a5b0b6;
+}
+
+.openbio-huddle-audio-toggle-on .openbio-huddle-audio-dot {
+  background: #c09532;
+  box-shadow: 0 0 0 3px rgba(192, 149, 50, 0.16);
+}
+
+.openbio-huddle-leave {
+  border-color: #d8c2c2;
+  color: #7a3d3d;
+}
+
+.openbio-huddle-setup {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 24px 36px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(202, 176, 116, 0.14), transparent 36%),
+    radial-gradient(circle at 90% 10%, rgba(63, 111, 120, 0.1), transparent 40%),
+    #fbfcfa;
+}
+
+.openbio-huddle-setup-inner {
+  width: min(820px, 100%);
+  margin: 0 auto;
+  border: 1px solid #e0e7ea;
+  border-radius: 16px;
+  background: #ffffff;
+  padding: 24px;
+  box-shadow: 0 14px 40px rgba(27, 52, 64, 0.08);
+}
+
+.openbio-huddle-setup-head h2 {
+  margin: 0;
+  font-family: var(--openbio-serif);
+  font-size: 23px;
+  color: #13252e;
+}
+
+.openbio-huddle-setup-head p {
+  margin: 7px 0 0;
+  color: #60717a;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.openbio-huddle-field-label {
+  display: block;
+  color: #455862;
+  font-family: var(--openbio-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.openbio-huddle-presets {
+  margin-top: 20px;
+}
+
+.openbio-huddle-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.openbio-huddle-preset {
+  min-height: 30px;
+  border: 1px solid #cfd8dd;
+  border-radius: 999px;
+  background: #ffffff;
+  padding: 0 12px;
+  color: #263b45;
+  font-family: var(--openbio-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.openbio-huddle-preset:hover,
+.openbio-huddle-preset:focus-visible {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  outline: none;
+}
+
+.openbio-huddle-roster {
+  margin-top: 18px;
+}
+
+.openbio-huddle-roster-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.openbio-huddle-roster-count {
+  color: #6c7b83;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.openbio-huddle-roster-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.openbio-huddle-roster-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  border: 1px solid #dde4e8;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.openbio-huddle-roster-card:hover {
+  border-color: #b6c4cb;
+  background: #f9fbfb;
+}
+
+.openbio-huddle-roster-card-selected {
+  border-color: #c9a75a;
+  background: #fcf8ee;
+  box-shadow: inset 0 0 0 1px rgba(201, 167, 90, 0.25);
+}
+
+.openbio-huddle-roster-card-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.openbio-huddle-roster-card input {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  accent-color: #1b3440;
+}
+
+.openbio-huddle-roster-name,
+.openbio-huddle-roster-role {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-huddle-roster-name {
+  color: #1a2f39;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.openbio-huddle-roster-role {
+  color: #6a7981;
+  font-size: 10.5px;
+}
+
+.openbio-huddle-setup-field {
+  margin-top: 18px;
+}
+
+.openbio-huddle-topic-input {
+  display: block;
+  width: 100%;
+  height: 38px;
+  margin-top: 7px;
+  border: 1px solid #cfd8dd;
+  border-radius: 9px;
+  background: #ffffff;
+  padding: 0 12px;
+  color: #16242b;
+  font-family: var(--openbio-sans);
+  font-size: 13px;
+  outline: none;
+}
+
+.openbio-huddle-topic-input:focus {
+  border-color: #c9a75a;
+  box-shadow: 0 0 0 3px rgba(201, 167, 90, 0.16);
+}
+
+.openbio-huddle-wrapup-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  border: 1px solid #e0e7ea;
+  border-radius: 10px;
+  background: #f9fbfb;
+  padding: 11px 12px;
+  cursor: pointer;
+}
+
+.openbio-huddle-wrapup-toggle input {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex: none;
+  accent-color: #1b3440;
+}
+
+.openbio-huddle-wrapup-title {
+  display: block;
+  color: #1b3440;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.openbio-huddle-wrapup-copy {
+  display: block;
+  margin-top: 2px;
+  color: #66767e;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.openbio-huddle-error {
+  margin-top: 12px;
+  border: 1px solid #e4bcbc;
+  border-radius: 9px;
+  background: #fdf3f2;
+  padding: 9px 11px;
+  color: #8a3232;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.openbio-huddle-error-inline {
+  margin: 0 16px 12px;
+}
+
+.openbio-huddle-setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+.openbio-huddle-primary-btn {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #1b3440;
+  border-radius: 9px;
+  background: #1b3440;
+  padding: 0 16px;
+  color: #ffffff;
+  font-family: var(--openbio-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.openbio-huddle-primary-btn:hover,
+.openbio-huddle-primary-btn:focus-visible {
+  background: #122c38;
+  outline: none;
+}
+
+.openbio-huddle-primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.openbio-huddle-main {
+  display: grid;
+  grid-template-columns: minmax(0, 65%) minmax(300px, 35%);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.openbio-huddle-stage-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 16px 14px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(201, 167, 90, 0.08), transparent 45%),
+    #f7f9f8;
+}
+
+.openbio-huddle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.openbio-huddle-tile {
+  --openbio-huddle-accent: #1b3440;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid #dce4e8;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 6px 20px rgba(27, 52, 64, 0.07);
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.openbio-huddle-tile-speaking {
+  border-color: var(--openbio-huddle-accent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--openbio-huddle-accent) 28%, transparent),
+    0 12px 30px rgba(27, 52, 64, 0.16);
+}
+
+.openbio-huddle-tile-thinking {
+  border-color: #c9a75a;
+}
+
+.openbio-huddle-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 140px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #eef2f3;
+}
+
+.openbio-huddle-stage-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--openbio-huddle-accent) 16%, #ffffff), transparent 62%),
+    linear-gradient(155deg, #f6f4ef, #e8eef0 58%, #f2f5f4);
+}
+
+.openbio-huddle-stage-orb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(54%, 230px);
+  aspect-ratio: 1;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--openbio-huddle-accent) 22%, transparent), transparent 68%);
+  filter: blur(2px);
+}
+
+.openbio-huddle-stage-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.35;
+  background-image:
+    linear-gradient(rgba(27, 52, 64, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(27, 52, 64, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(circle at 50% 50%, black, transparent 80%);
+}
+
+.openbio-huddle-speaking-ring {
+  position: absolute;
+  width: min(58%, 250px);
+  aspect-ratio: 1;
+  border: 2px solid color-mix(in srgb, var(--openbio-huddle-accent) 62%, #ffffff);
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--openbio-huddle-accent) 13%, transparent),
+    0 0 28px color-mix(in srgb, var(--openbio-huddle-accent) 30%, transparent);
+  animation: openbio-huddle-ring 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.openbio-huddle-portrait-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(62%, 184px);
+  aspect-ratio: 1;
+  border-radius: 999px;
+  animation: openbio-huddle-breathe 5.6s ease-in-out infinite;
+  animation-delay: var(--openbio-huddle-breathe-delay, 0ms);
+  transition: transform 90ms linear;
+  will-change: transform;
+}
+
+.openbio-huddle-portrait-wrap.openbio-huddle-portrait-speaking {
+  animation: openbio-huddle-nod 1.2s ease-in-out infinite;
+}
+
+.openbio-huddle-portrait {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: 0 14px 30px rgba(27, 52, 64, 0.18);
+}
+
+.openbio-huddle-portrait .openbio-team-avatar-svg,
+.openbio-huddle-portrait img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.openbio-huddle-face-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.openbio-huddle-eyelids {
+  animation: openbio-huddle-blink 5.4s ease-in-out infinite;
+  animation-delay: var(--openbio-huddle-blink-delay, 0ms);
+}
+
+.openbio-huddle-mouth {
+  transition: ry 70ms linear, opacity 120ms ease;
+}
+
+.openbio-huddle-eq {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  background: rgba(10, 27, 35, 0.72);
+  padding: 4px 9px;
+  transform: translateX(-50%);
+  backdrop-filter: blur(4px);
+}
+
+.openbio-huddle-eq-bar {
+  display: block;
+  width: 3px;
+  min-height: 4px;
+  border-radius: 999px;
+  background: #e8cd8b;
+  transition: height 70ms linear;
+}
+
+.openbio-huddle-tile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid #e6ecef;
+  background: #ffffff;
+}
+
+.openbio-huddle-tile-identity {
+  min-width: 0;
+}
+
+.openbio-huddle-tile-name {
+  overflow: hidden;
+  color: #162b35;
+  font-family: var(--openbio-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-huddle-tile-role {
+  overflow: hidden;
+  margin-top: 1px;
+  color: #6a7a82;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-huddle-readonly {
+  display: inline-block;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: #eef3f5;
+  padding: 2px 7px;
+  color: #52656e;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.openbio-huddle-tile-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: none;
+}
+
+.openbio-huddle-status-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #dbe3e7;
+  border-radius: 999px;
+  background: #f5f8f8;
+  padding: 2px 8px;
+  color: #556770;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.openbio-huddle-status-pill[data-state="thinking"] {
+  border-color: #dcc38e;
+  background: #fbf5e7;
+  color: #72571e;
+}
+
+.openbio-huddle-status-pill[data-state="speaking"] {
+  border-color: #9bb6be;
+  background: #e9f4f5;
+  color: #1b5b61;
+}
+
+.openbio-huddle-status-pill[data-state="spoken"] {
+  border-color: #c5d6ca;
+  background: #eef6f0;
+  color: #396148;
+}
+
+.openbio-huddle-replay-btn {
+  min-height: 25px;
+  border: 1px solid #cfd8dd;
+  border-radius: 7px;
+  background: #ffffff;
+  padding: 0 8px;
+  color: #263b45;
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.openbio-huddle-replay-btn:hover:not(:disabled),
+.openbio-huddle-replay-btn:focus-visible {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  outline: none;
+}
+
+.openbio-huddle-replay-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.openbio-huddle-replay-btn-active {
+  border-color: #b9a26e;
+  background: #faf5e8;
+  color: #654b1d;
+}
+
+.openbio-huddle-control-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex: none;
+  margin-top: 12px;
+  border: 1px solid #dce4e8;
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 8px;
+  box-shadow: 0 6px 18px rgba(27, 52, 64, 0.06);
+}
+
+.openbio-huddle-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  max-height: 96px;
+  resize: vertical;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #f5f8f8;
+  padding: 8px 10px;
+  color: #16242b;
+  font-family: var(--openbio-sans);
+  font-size: 12.5px;
+  line-height: 1.35;
+  outline: none;
+}
+
+.openbio-huddle-input:focus {
+  border-color: #c9a75a;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(201, 167, 90, 0.14);
+}
+
+.openbio-huddle-send-btn {
+  flex: none;
+  min-height: 34px;
+}
+
+.openbio-huddle-stop-btn {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: 1px solid #d3a5a5;
+  border-radius: 9px;
+  background: #fbf1f0;
+  padding: 0 14px;
+  color: #8a3232;
+  font-family: var(--openbio-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.openbio-huddle-stop-btn:hover,
+.openbio-huddle-stop-btn:focus-visible {
+  background: #f7e4e3;
+  outline: none;
+}
+
+.openbio-huddle-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid #e1e8eb;
+  background: #ffffff;
+}
+
+.openbio-huddle-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  border-bottom: 1px solid #e5ebee;
+  padding: 10px 12px 0;
+  background: #fafcfc;
+}
+
+.openbio-huddle-tab {
+  position: relative;
+  min-height: 34px;
+  border: 0;
+  background: transparent;
+  padding: 0 9px 9px;
+  color: #6b7c84;
+  font-family: var(--openbio-sans);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.openbio-huddle-tab:hover,
+.openbio-huddle-tab:focus-visible {
+  color: #1b3440;
+  outline: none;
+}
+
+.openbio-huddle-tab-active {
+  color: #1b3440;
+}
+
+.openbio-huddle-tab-active::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: #c9a75a;
+}
+
+.openbio-huddle-transcript,
+.openbio-huddle-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.openbio-huddle-empty {
+  margin: auto 0;
+  padding: 24px 14px;
+  color: #7a8a92;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.openbio-huddle-entry {
+  border: 1px solid #e2e9ec;
+  border-radius: 11px;
+  background: #ffffff;
+  padding: 10px;
+  box-shadow: 0 3px 10px rgba(27, 52, 64, 0.04);
+}
+
+.openbio-huddle-entry-user {
+  border-color: #dce4e8;
+  background: #f4f8f8;
+}
+
+.openbio-huddle-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.openbio-huddle-entry-user-avatar {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 999px;
+  background: #1b3440;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.openbio-huddle-entry-name {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: #1a2f39;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.openbio-huddle-entry-time {
+  color: #8a989f;
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.openbio-huddle-entry-role {
+  overflow: hidden;
+  color: #6c7c84;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-huddle-entry-text {
+  margin-top: 7px;
+  color: #273b44;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.openbio-huddle-action-item {
+  border: 1px solid #e2e9ec;
+  border-radius: 11px;
+  background: #ffffff;
+  padding: 10px;
+  box-shadow: 0 3px 10px rgba(27, 52, 64, 0.04);
+}
+
+.openbio-huddle-action-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.openbio-huddle-action-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.openbio-huddle-action-name {
+  color: #1a2f39;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.openbio-huddle-action-role {
+  color: #6c7c84;
+  font-size: 10.5px;
+}
+
+.openbio-huddle-action-title {
+  margin-top: 5px;
+  color: #1a2f39;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.openbio-huddle-action-detail {
+  margin-top: 2px;
+  color: #5f7078;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.openbio-huddle-action-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+@keyframes openbio-huddle-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.018);
+  }
+}
+
+@keyframes openbio-huddle-nod {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-0.5deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(0.8deg);
+  }
+}
+
+@keyframes openbio-huddle-ring {
+  0%,
+  100% {
+    transform: scale(0.98);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+}
+
+@keyframes openbio-huddle-blink {
+  0%,
+  91%,
+  100% {
+    opacity: 0;
+  }
+  93%,
+  95% {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 980px) {
+  .openbio-huddle-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.25fr) minmax(220px, 0.75fr);
+  }
+
+  .openbio-huddle-sidebar {
+    border-top: 1px solid #e1e8eb;
+    border-left: 0;
+  }
+
+  .openbio-huddle-roster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .openbio-huddle-backdrop {
+    padding: 0;
+  }
+
+  .openbio-huddle-view {
+    border-radius: 0;
+  }
+
+  .openbio-huddle-topbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .openbio-huddle-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .openbio-huddle-control-bar {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .openbio-huddle-portrait-wrap,
+  .openbio-huddle-eyelids,
+  .openbio-huddle-speaking-ring {
+    animation: none !important;
+  }
+
+  .openbio-huddle-portrait-wrap {
+    transform: none !important;
+  }
+
+  .openbio-huddle-mouth,
+  .openbio-huddle-eq-bar,
+  .openbio-huddle-tile {
+    transition: none !important;
+  }
+}

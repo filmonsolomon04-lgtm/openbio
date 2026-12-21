@@ -3,7 +3,7 @@ import type { VirtualTeamId, VirtualTeamMember } from "./virtual-team"
 
 type HumanId = Exclude<VirtualTeamId, "ectd-publisher">
 
-type PortraitProfile = {
+export type PortraitProfile = {
   skin: string
   skinShade: string
   hair: string
@@ -22,6 +22,11 @@ const PORTRAIT_PROFILES: Record<HumanId, PortraitProfile> = {
   "claire-writer": { skin: "#f0cfb6", skinShade: "#d7b095", hair: "#9b5d43", shirt: "#85684c", background: "#f5f0e9" },
   "nadia-qa": { skin: "#c79877", skinShade: "#a97859", hair: "#352b2d", shirt: "#566a7d", background: "#eef1f4" },
   "victor-redteam": { skin: "#e2bda0", skinShade: "#c59b7e", hair: "#5b4c47", shirt: "#7b4c4d", background: "#f5eded" },
+}
+
+export function virtualTeamPortraitProfile(id: VirtualTeamId): PortraitProfile | undefined {
+  if (id === "ectd-publisher") return undefined
+  return PORTRAIT_PROFILES[id]
 }
 
 function isLocalPortraitSource(source: string) {

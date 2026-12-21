@@ -2,6 +2,7 @@ import { createMemo, For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
 import { openMeetingRecordingModal } from "./meeting-recording-modal"
+import { openTeamHuddle } from "./huddle-state"
 import { requestVirtualTeamConsult, useTeamSelection } from "./virtual-team-state"
 import {
   getVirtualTeamMember,
@@ -58,6 +59,14 @@ export function VirtualTeamHome() {
             onClick={() => openMeetingRecordingModal()}
           >
             {language.t("openbio.meeting.uploadButton")}
+          </button>
+          <button
+            type="button"
+            data-testid="openbio-home-huddle-btn"
+            class="openbio-team-secondary-action openbio-home-huddle"
+            onClick={() => openTeamHuddle()}
+          >
+            {language.t("openbio.huddle.openButton")}
           </button>
           <button
             type="button"
