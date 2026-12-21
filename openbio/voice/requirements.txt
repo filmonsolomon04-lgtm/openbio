@@ -1,0 +1,7 @@
+faster-whisper==1.2.1
+kokoro-onnx==0.6.1
+soundfile==0.14.0
+numpy==2.5.5
+# faster-whisper 1.2.1 passes metadata_errors to av.open(); the bundled-FFmpeg
+# av 16.1.0 wheel supports that kwarg (av 19.1.0 removed it).
+av==16.1.0
