@@ -124,9 +124,9 @@ if (
       bun run test:e2e e2e/openbio/team-huddle.spec.ts
 ) >"$row2_log" 2>&1; then
   e2e_summary=$(grep -E '[0-9]+ passed' "$row2_log" | tail -n 1)
-  pass "Team Huddle Playwright E2E: 2–4 animated tiles, Strategy + Mock FDA exchanges, transcript/Gap List, Hands-Free VAD, Export Minutes, Agent handoff, 0 external requests (${e2e_summary:-passed})"
+  pass "Team Huddle Playwright E2E: Elena-chaired one-speaker-at-a-time discovery, wrap-up plan + Agent handoff, Follow-up/Mock FDA, Hands-Free VAD, Export Minutes, archived pills, 0 external requests (${e2e_summary:-passed})"
 else
-  fail "Team Huddle Playwright E2E: 2–4 animated tiles, Strategy + Mock FDA exchanges, transcript/Gap List, Hands-Free VAD, Export Minutes, Agent handoff, 0 external requests"
+  fail "Team Huddle Playwright E2E: Elena-chaired one-speaker-at-a-time discovery, wrap-up plan + Agent handoff, Follow-up/Mock FDA, Hands-Free VAD, Export Minutes, archived pills, 0 external requests"
   tail -n 120 "$row2_log"
 fi
 
@@ -174,7 +174,7 @@ if [ "$server_ok" -ne 1 ]; then
 fi
 
 if [ "$server_ok" -ne 1 ]; then
-  fail "live read-only multi-specialist Mock FDA Pre-IND exchange on 127.0.0.1:4096 (no healthy local backend)"
+  fail "live read-only Elena-chaired Mock FDA discovery + wrap-up on 127.0.0.1:4096 (no healthy local backend)"
 else
   row3_out=$(python3 - "$PW" "$WS" "$API" "$SESSION_FILE" <<'PY'
 import base64
@@ -328,11 +328,13 @@ def parse_actions(markdown):
     return items
 
 
-def envelope(topic, speaker, agent, wrap_up, question, body):
+def envelope(topic, speaker, agent, wrap_up, question, body, round_type="kickoff", stage="discovery-specialist"):
     return "\n".join(
         [
             "[OpenBio Team Huddle]",
             "Mode: mock-fda-pre-ind",
+            f"Round: {round_type}",
+            f"Stage: {stage}",
             f"Topic: {topic}",
             f"Speaker: {speaker}",
             f"Agent: {agent}",
@@ -345,72 +347,149 @@ def envelope(topic, speaker, agent, wrap_up, question, body):
     )
 
 
-def prompt_body(speaker, agent, lens, topic, question, prior, wrap_up):
-    lines = []
-    if wrap_up:
-        lines.append(
-            f"You are Elena (director) · Project Director, closing this Mock FDA Pre-IND Meeting Rehearsal."
-        )
-        lines.append(
-            "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory."
-        )
-        lines.append("Agency focus: FDA Pre-IND alignment and briefing package questions.")
-        lines.append(f"Meeting topic: {topic}")
-        lines.append(f"Current question from the user: {question}")
-        if prior:
-            lines.append("Prior huddle turns (build on these without repeating them):")
-            for speaker_name, agent_id, text in prior:
-                lines.append(f"- {speaker_name} ({agent_id}): {text}")
-        lines.append(
-            "Give a concise 3-sentence synthesis in plain spoken English, then present a Prioritized Agency Gap List ranked by severity from High to Medium to Low. No long tables and no preamble boilerplate."
-        )
-        lines.append(
-            "List every concrete agency deficiency gap as single-line bullets in this exact format:"
-        )
-        lines.append("- **[<agentId> | <High|Medium|Low>]** <Gap Title> — <Remediation action>")
-        lines.append(
-            "Sort the gap bullets with High severity first, then Medium, then Low (High → Medium → Low). Include specialist-tagged gaps for sophie-reg and bob-biostats."
-        )
-    else:
-        lines.append(
-            f"You are {speaker} ({agent}) · {lens[1]}, serving on a Mock FDA Pre-IND Meeting Rehearsal."
-        )
-        lines.append(
-            "Inspect relevant workspace drafts and documents in read-only Plan mode if they are present. Challenge the current PIND 172578 briefing package from your specific agency division lens: "
-            + lens[0]
-            + "."
-        )
-        lines.append("Agency focus: FDA Pre-IND alignment and briefing package questions.")
-        lines.append(
-            "Deliver 1–2 sharp, concrete deficiency risks or agency questions in concise spoken English (3–5 sentences). Use no long tables and no preamble boilerplate. Build directly on prior panel members' points without repeating them."
-        )
-        lines.append(
-            "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory."
-        )
-        lines.append(f"Meeting topic: {topic}")
-        lines.append(f"Current question from the user: {question}")
-        if prior:
-            lines.append("Prior huddle turns (build on these without repeating them):")
-            for speaker_name, agent_id, text in prior:
-                lines.append(f"- {speaker_name} ({agent_id}): {text}")
-        lines.append(
-            "Finish with structured gap action items as single-line bullets in this exact format:"
-        )
-        lines.append("- **[<agentId> | <High|Medium|Low>]** <Gap Title> — <Remediation action>")
-        lines.append("Use High, Medium, or Low severity to rank agency impact.")
-    lines.append(
-        "Use only valid OpenBio Virtual Team specialist IDs: " + ", ".join(sorted(valid_agents)) + "."
+def chair_opening_body(topic, specialists):
+    return "\n".join(
+        [
+            "You are Elena (director) · Project Director, the Meeting Chair opening this Mock FDA Pre-IND Meeting Rehearsal.",
+            "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
+            "Call round: Round 1 · Kickoff Discovery.",
+            f"Meeting topic: {topic}",
+            "Specialists joining the call: " + ", ".join(f"{name} ({agent})" for agent, name in specialists) + ".",
+            "Agency focus: FDA Pre-IND alignment and briefing package questions.",
+            "Open the call out loud right now in 2–3 short spoken sentences with zero preamble boilerplate. Name the specialists joining, frame gathering what we need for a solid first draft, and ask one crisp opening discovery question or pass the mic to at most one specialist with a trailing line NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none.",
+        ]
     )
-    lines.append("Omit an action item rather than inventing an owner when no specialist is implied.")
+
+
+def chair_routing_body(topic, user_message, prior, facts, open_questions, beat_count):
+    lines = [
+        "You are Elena (director) · Project Director, the Meeting Chair routing this Mock FDA Pre-IND Meeting Rehearsal (Round 1 · Kickoff Discovery).",
+        "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
+        f"Meeting topic: {topic}",
+        "Agency focus: FDA Pre-IND alignment and briefing package questions.",
+        f"Latest answer from the user: {user_message}",
+    ]
+    if prior:
+        lines.append("Prior huddle turns (build on these without repeating them):")
+        for speaker_name, agent_id, reply_text in prior:
+            lines.append(f"- {speaker_name} ({agent_id}): {reply_text}")
+    if facts:
+        lines.append("Already confirmed facts and decisions:")
+        for fact in facts:
+            lines.append(f"- {fact}")
+    if open_questions:
+        lines.append("Known open questions:")
+        for question in open_questions:
+            lines.append(f"- {question}")
+    lines.append(f"Discovery beat count so far: {beat_count}.")
+    lines.append(
+        "React in 1 short spoken sentence (max ~25 words), extract newly confirmed facts as trailing FACT: lines and unknowns as OPEN: lines, and choose at most one specialist with NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none. When ready for wrap-up use NEXT_SPEAKER: none and READY_FOR_WRAPUP: true."
+    )
     return "\n".join(lines)
 
 
-topic = "VT4.3 Live Mock FDA Pre-IND Check"
-question = "Run the opening Mock FDA Pre-IND agency challenge against our current briefing package."
+def discovery_specialist_body(speaker, agent, lens, topic, user_message, prior, facts):
+    lines = [
+        f"You are {speaker} ({agent}) · {lens[1]}, a senior peer specialist on this Mock FDA Pre-IND Meeting Rehearsal (Round 1 · Kickoff Discovery).",
+        "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
+        f"Your discipline lens: {lens[0]}.",
+        f"Meeting topic: {topic}",
+        "Agency focus: FDA Pre-IND alignment and briefing package questions.",
+        f"Latest user message / focus: {user_message}",
+    ]
+    if prior:
+        lines.append("Prior huddle turns (build on these without repeating them):")
+        for speaker_name, agent_id, reply_text in prior:
+            lines.append(f"- {speaker_name} ({agent_id}): {reply_text}")
+    if facts:
+        lines.append("Facts and decisions already uncovered:")
+        for fact in facts:
+            lines.append(f"- {fact}")
+    lines.append(
+        "Act like an experienced regulatory peer qualifying the project. Speak in 1–2 crisp, natural spoken sentences (max ~45 words) and ask 1 razor-sharp, high-leverage qualifying question in your discipline so the upcoming first draft gets sharper. Do NOT dump a full plan or multi-bullet essay during the call."
+    )
+    return "\n".join(lines)
+
+
+def wrapup_plan_body(topic, prior, facts, open_questions):
+    lines = [
+        "You are Elena (director) · Project Director, the Meeting Chair closing this Mock FDA Pre-IND Meeting Rehearsal (Round 1 · Kickoff Discovery) and producing the wrap-up package.",
+        "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
+        f"Meeting topic: {topic}",
+        "Agency focus: FDA Pre-IND alignment and briefing package questions.",
+    ]
+    if prior:
+        lines.append("Prior huddle turns (build on these without repeating them):")
+        for speaker_name, agent_id, reply_text in prior:
+            lines.append(f"- {speaker_name} ({agent_id}): {reply_text}")
+    if facts:
+        lines.append("Facts and decisions uncovered during the call:")
+        for fact in facts:
+            lines.append(f"- {fact}")
+    if open_questions:
+        lines.append("Open unknowns still to resolve:")
+        for question in open_questions:
+            lines.append(f"- {question}")
+    lines.extend(
+        [
+            "Begin with a crisp 2-sentence spoken closing summary in plain spoken English, then produce these four clearly labeled Markdown sections:",
+            "1. **Confirmed Project Brief & Decisions**",
+            "2. **Scoped Draft Plan (for Agent Mode)** — concrete focused steps for the next draft.",
+            "3. **Specialist Action Items** — include at least one specialist-tagged action item for sophie-reg and one for bob-biostats as single-line bullets in this exact format:",
+            "- **[<agentId> | <High|Medium|Low>]** <Action Title> — <Concrete task or suggested prompt>",
+            "4. **Follow-Up Review Call Agenda** — 2–3 specific checkpoints for the review call.",
+            "Sort action items High → Medium → Low (High first, then Medium, then Low) and do not use long tables or preamble boilerplate.",
+            "Use only valid OpenBio Virtual Team specialist IDs: " + ", ".join(sorted(valid_agents)) + ".",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def extract_next_speaker(reply, allowed):
+    for line in reversed(reply.splitlines()):
+        match = re.match(r"^\s*(?:[-*•]\s*)?\*{0,2}NEXT_SPEAKER\s*:\s*\*{0,2}\s*(.*?)\s*$", line, re.I)
+        if not match:
+            continue
+        value = match.group(1).replace("*", "").strip().lower()
+        if value == "none":
+            return None
+        for token in re.split(r"[^a-z0-9-]+", value):
+            if token in allowed:
+                return token
+        return None
+    return None
+
+
+def parse_list_directives(reply, prefix):
+    items = []
+    pattern = re.compile(rf"^\s*(?:[-*•]\s*)?\*{{0,2}}{prefix}\s*:\s*\*{{0,2}}\s*(.+?)\s*$", re.I)
+    for line in reply.splitlines():
+        match = pattern.match(line)
+        if match:
+            value = match.group(1).replace("*", "").strip()
+            if value:
+                items.append(value)
+    return items
+
+
+topic = "VT4.4 Live Elena-Chaired Mock FDA Pre-IND Check"
+user_question = (
+    "We have a Phase 1/2 PIND 172578 program with existing Phase 1 data and preliminary Module 3 CMC "
+    "data; we need a focused FDA Pre-IND briefing package."
+)
+specialist_names = [
+    ("sophie-reg", "Sophie"),
+    ("jenny-md", "Jenny"),
+    ("bob-biostats", "Bob"),
+    ("marcus-cmc", "Marcus"),
+]
 lenses = {
     "sophie-reg": ("Regulatory pathway and agency questions", "Regulatory Affairs"),
+    "jenny-md": ("Clinical endpoints and safety", "Clinical & Medical Reviewer"),
     "bob-biostats": ("Biostatistics power and estimands", "Biostatistician"),
+    "marcus-cmc": ("CMC Module 3 and OPQ", "CMC Expert"),
 }
+allowed_speakers = {agent for agent, _ in specialist_names}
 
 baseline_sessions = session_ids()
 baseline_files = workspace_snapshot()
@@ -420,7 +499,7 @@ try:
     code, created = request(
         "POST",
         "/session" + query,
-        {"title": "VT4.3 live Mock FDA Pre-IND check", "agent": "plan"},
+        {"title": "VT4.4 live Elena-chaired Mock FDA Pre-IND check", "agent": "plan"},
         timeout=20,
     )
     if code != 200 or not isinstance(created, dict) or not created.get("id"):
@@ -429,18 +508,8 @@ try:
         session_id = created["id"]
         with open(session_file, "w", encoding="utf-8") as handle:
             handle.write(session_id)
-        turns = [
-            ("sophie-reg", "Sophie"),
-            ("bob-biostats", "Bob"),
-            ("director", "Elena"),
-        ]
-        prior = []
-        replies = {}
-        for agent, speaker in turns:
-            wrap_up = agent == "director"
-            lens = lenses.get(agent, ("Project-wide synthesis", "Project Director"))
-            body = prompt_body(speaker, agent, lens, topic, question, prior, wrap_up)
-            prompt = envelope(topic, speaker, agent, wrap_up, question, body)
+
+        def send_turn(agent, speaker, stage, question_text, prompt, wrap_up=False):
             code, response = request(
                 "POST",
                 f"/session/{session_id}/message" + query,
@@ -448,52 +517,122 @@ try:
                 timeout=300,
             )
             if code != 200:
-                outcome = f"fail|{agent} prompt HTTP {code}: {str(response)[:200]}"
-                break
+                return None, f"{agent} prompt HTTP {code}: {str(response)[:200]}"
             code, messages = request("GET", f"/session/{session_id}/message" + query, timeout=30)
             if code != 200 or not isinstance(messages, list):
-                outcome = f"fail|unreadable messages after {agent} HTTP {code}"
-                break
+                return None, f"unreadable messages after {agent} HTTP {code}"
             reply = last_assistant_text(messages)
             if not reply:
-                outcome = f"fail|{agent} returned an empty reply"
-                break
-            replies[agent] = reply
-            prior.append((speaker, agent, reply))
+                return None, f"{agent} returned an empty reply"
+            return reply, None
+
+        facts = [
+            "Phase 1/2 PIND 172578 program",
+            "Existing Phase 1 data and preliminary Module 3 CMC data",
+        ]
+        open_questions = ["Primary endpoint and clinical endpoint alignment for the pre-IND briefing"]
+        prior = []
+
+        opening_prompt = envelope(
+            topic,
+            "Elena",
+            "director",
+            False,
+            topic,
+            chair_opening_body(topic, specialist_names),
+            round_type="kickoff",
+            stage="chair-opening",
+        )
+        opening, failure = send_turn("director", "Elena", "chair-opening", topic, opening_prompt)
+        if failure:
+            outcome = f"fail|{failure}"
         else:
-            code, messages = request("GET", f"/session/{session_id}/message" + query, timeout=30)
-            messages = messages if isinstance(messages, list) else []
-            assistant_errors, executed_forbidden = scan_messages(messages)
-            items1 = parse_actions(replies.get("sophie-reg", ""))
-            items2 = parse_actions(replies.get("bob-biostats", ""))
-            items3 = parse_actions(replies.get("director", ""))
-            agents3 = {agent for agent, _, _ in items3}
-            priorities3 = [rank[priority] for _, priority, _ in items3]
-            after_files = workspace_snapshot()
-            new_files = sorted(set(after_files) - set(baseline_files))
-            changed_files = sorted(
-                path for path in set(after_files) & set(baseline_files) if after_files[path] != baseline_files[path]
+            prior.append(("Elena", "director", opening))
+            routing_prompt = envelope(
+                topic,
+                "Elena",
+                "director",
+                False,
+                user_question,
+                chair_routing_body(topic, user_question, prior, facts, open_questions, 1),
+                round_type="kickoff",
+                stage="chair-routing",
             )
-            if assistant_errors:
-                outcome = "fail|assistant error: " + assistant_errors[0]
-            elif executed_forbidden:
-                outcome = "fail|forbidden tool executed: " + ", ".join(executed_forbidden)
-            elif new_files or changed_files:
-                outcome = "fail|workspace changed: " + ", ".join((new_files + changed_files)[:5])
-            elif not items1:
-                outcome = "fail|sophie-reg returned no structured action item"
-            elif not items2:
-                outcome = "fail|bob-biostats returned no structured action item"
-            elif not {"sophie-reg", "bob-biostats"}.issubset(agents3):
-                outcome = f"fail|Elena gap list missing specialist tags, got {sorted(agents3)}"
-            elif priorities3 != sorted(priorities3):
-                outcome = f"fail|Elena gap list is not prioritized High→Medium→Low: {[p for _, p, _ in items3]}"
+            routing, failure = send_turn("director", "Elena", "chair-routing", user_question, routing_prompt)
+            if failure:
+                outcome = f"fail|{failure}"
             else:
-                outcome = (
-                    "ok|3 live Mock FDA turns succeeded; "
-                    f"sophie items={len(items1)}, bob items={len(items2)}, Elena gap tags={sorted(agents3)}; "
-                    "workspace unchanged"
+                prior.append(("You", "user", user_question))
+                prior.append(("Elena", "director", routing))
+                facts.extend(parse_list_directives(routing, "FACT"))
+                open_questions.extend(parse_list_directives(routing, "OPEN"))
+                next_agent = extract_next_speaker(routing, allowed_speakers) or "sophie-reg"
+                speaker = dict(specialist_names).get(next_agent, "Specialist")
+                lens = lenses.get(next_agent, ("Project-wide regulatory synthesis", "Virtual Team Specialist"))
+                specialist_prompt = envelope(
+                    topic,
+                    speaker,
+                    next_agent,
+                    False,
+                    user_question,
+                    discovery_specialist_body(speaker, next_agent, lens, topic, user_question, prior, facts),
+                    round_type="kickoff",
+                    stage="discovery-specialist",
                 )
+                specialist_reply, failure = send_turn(
+                    next_agent, speaker, "discovery-specialist", user_question, specialist_prompt
+                )
+                if failure:
+                    outcome = f"fail|{failure}"
+                else:
+                    prior.append((speaker, next_agent, specialist_reply))
+                    last_user = user_question
+                    wrapup_prompt = envelope(
+                        topic,
+                        "Elena",
+                        "director",
+                        True,
+                        last_user,
+                        wrapup_plan_body(topic, prior, facts, open_questions),
+                        round_type="kickoff",
+                        stage="wrap-up",
+                    )
+                    wrap_reply, failure = send_turn("director", "Elena", "wrap-up", last_user, wrapup_prompt, True)
+                    if failure:
+                        outcome = f"fail|{failure}"
+                    else:
+                        code, messages = request("GET", f"/session/{session_id}/message" + query, timeout=30)
+                        messages = messages if isinstance(messages, list) else []
+                        assistant_errors, executed_forbidden = scan_messages(messages)
+                        items3 = parse_actions(wrap_reply)
+                        agents3 = {agent for agent, _, _ in items3}
+                        priorities3 = [rank[priority] for _, priority, _ in items3]
+                        after_files = workspace_snapshot()
+                        new_files = sorted(set(after_files) - set(baseline_files))
+                        changed_files = sorted(
+                            path
+                            for path in set(after_files) & set(baseline_files)
+                            if after_files[path] != baseline_files[path]
+                        )
+                        if assistant_errors:
+                            outcome = "fail|assistant error: " + assistant_errors[0]
+                        elif executed_forbidden:
+                            outcome = "fail|forbidden tool executed: " + ", ".join(executed_forbidden)
+                        elif new_files or changed_files:
+                            outcome = "fail|workspace changed: " + ", ".join((new_files + changed_files)[:5])
+                        elif not {"sophie-reg", "bob-biostats"}.issubset(agents3):
+                            outcome = f"fail|Elena wrap-up missing specialist tags, got {sorted(agents3)}"
+                        elif priorities3 != sorted(priorities3):
+                            outcome = (
+                                "fail|Elena wrap-up is not prioritized High→Medium→Low: "
+                                f"{[p for _, p, _ in items3]}"
+                            )
+                        else:
+                            outcome = (
+                                "ok|live Elena chair opening + routing + "
+                                f"{next_agent} discovery + wrap-up succeeded; "
+                                f"Elena action tags={sorted(agents3)}; workspace unchanged"
+                            )
 except Exception as error:
     outcome = f"fail|exception: {error}"
 finally:
@@ -511,9 +650,9 @@ print(outcome)
 PY
 )
   if [ "${row3_out#ok|}" != "$row3_out" ]; then
-    pass "live read-only multi-specialist Mock FDA Pre-IND exchange on 127.0.0.1:4096 (${row3_out#ok|})"
+    pass "live read-only Elena-chaired Mock FDA discovery + wrap-up on 127.0.0.1:4096 (${row3_out#ok|})"
   else
-    fail "live read-only multi-specialist Mock FDA Pre-IND exchange on 127.0.0.1:4096 (${row3_out#fail|})"
+    fail "live read-only Elena-chaired Mock FDA discovery + wrap-up on 127.0.0.1:4096 (${row3_out#fail|})"
   fi
 fi
 
@@ -702,12 +841,20 @@ markers = {
     "openbio-huddle-handsfree-btn": False,
     "openbio-huddle-interrupt-btn": False,
     "openbio-huddle-mode-select": False,
-    "openbio-huddle-run-challenge-btn": False,
+    "openbio-huddle-round-select": False,
+    "openbio-huddle-caption": False,
+    "openbio-huddle-facts": False,
+    "openbio-huddle-wrapup-btn": False,
+    "openbio-huddle-send-plan-btn": False,
     "openbio-huddle-export-btn": False,
     "openbio-huddle-archived-pill": False,
     "openbio-huddle-send-agent-btn": False,
     "openbio-huddle-transcript": False,
     "openbio-huddle-actions": False,
+    "Meeting Chair": False,
+    "Round 1 · Kickoff Discovery": False,
+    "Follow-up Review Call": False,
+    "Send Full Plan to Agent": False,
     "Mock FDA Pre-IND Rehearsal": False,
     "Hands-Free Call": False,
 }

@@ -38,6 +38,12 @@ export const HUDDLE_MODES: readonly HuddleMode[] = [
 
 export const HUDDLE_DEFAULT_MODE: HuddleMode = "strategy"
 
+export type HuddleRoundType = "kickoff" | "followup"
+
+export const HUDDLE_ROUND_TYPES: readonly HuddleRoundType[] = ["kickoff", "followup"]
+
+export const HUDDLE_DEFAULT_ROUND_TYPE: HuddleRoundType = "kickoff"
+
 export const HUDDLE_MOCK_AGENCY_SPECIALISTS: readonly VirtualTeamId[] = [
   "sophie-reg",
   "jenny-md",
@@ -135,6 +141,7 @@ export function sortSpecialistActionItemsByPriority(
 export type HuddleState = {
   status: HuddleStatus
   mode: HuddleMode
+  roundType: HuddleRoundType
   topic: string
   roster: VirtualTeamId[]
   wrapUp: boolean
@@ -143,21 +150,57 @@ export type HuddleState = {
   tileStates: Record<string, HuddleTileStatus>
   entries: HuddleTranscriptEntry[]
   actionItems: SpecialistActionItem[]
+  discoveredFacts: string[]
+  openQuestions: string[]
+  readyForWrapUp: boolean
+  beatCount: number
+  wrapUpPlan: string
+  wrappedUp: boolean
   error: HuddleRosterError | string | null
+}
+
+export function createHuddleTileStates(roster: readonly VirtualTeamId[]) {
+  return Object.fromEntries(
+    ["director", ...roster].map((id) => [id, "idle" as HuddleTileStatus]),
+  ) as Record<string, HuddleTileStatus>
+}
+
+export function mergeHuddleTextList(
+  existing: readonly string[],
+  incoming: readonly string[],
+): string[] {
+  const next = [...existing]
+  const seen = new Set(existing.map((item) => item.trim().toLowerCase()))
+  for (const raw of incoming) {
+    const value = raw.replace(/\s+/g, " ").trim()
+    if (!value) continue
+    const key = value.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    next.push(value)
+  }
+  return next
 }
 
 export function createDefaultHuddleState(): HuddleState {
   return {
     status: "setup",
     mode: HUDDLE_DEFAULT_MODE,
+    roundType: HUDDLE_DEFAULT_ROUND_TYPE,
     topic: "",
     roster: [...HUDDLE_DEFAULT_SPECIALISTS],
     wrapUp: true,
     audioEnabled: true,
     activeAgentId: null,
-    tileStates: Object.fromEntries(HUDDLE_DEFAULT_SPECIALISTS.map((id) => [id, "idle" as HuddleTileStatus])),
+    tileStates: createHuddleTileStates(HUDDLE_DEFAULT_SPECIALISTS),
     entries: [],
     actionItems: [],
+    discoveredFacts: [],
+    openQuestions: [],
+    readyForWrapUp: false,
+    beatCount: 0,
+    wrapUpPlan: "",
+    wrappedUp: false,
     error: null,
   }
 }
@@ -194,7 +237,7 @@ export function createHuddleState() {
       return false
     }
     setState("roster", [...validation.ids])
-    setState("tileStates", Object.fromEntries(validation.ids.map((id) => [id, "idle" as HuddleTileStatus])))
+    setState("tileStates", createHuddleTileStates(validation.ids))
     setState("error", null)
     return true
   }
@@ -219,6 +262,11 @@ export function createHuddleState() {
     if (isMockAgencyMode(mode)) setState("wrapUp", true)
   }
 
+  const setRoundType = (roundType: HuddleRoundType) => {
+    if (!HUDDLE_ROUND_TYPES.includes(roundType)) return
+    setState("roundType", roundType)
+  }
+
   const setTopic = (topic: string) => setState("topic", topic)
   const setWrapUp = (value: boolean) => {
     if (isMockAgencyMode(state.mode)) {
@@ -239,12 +287,15 @@ export function createHuddleState() {
     }
     if (isMockAgencyMode(state.mode)) setState("wrapUp", true)
     setState("roster", [...validation.ids])
-    setState(
-      "tileStates",
-      Object.fromEntries(validation.ids.map((id) => [id, "idle" as HuddleTileStatus])),
-    )
+    setState("tileStates", createHuddleTileStates(validation.ids))
     setState("entries", [])
     setState("actionItems", [])
+    setState("discoveredFacts", [])
+    setState("openQuestions", [])
+    setState("readyForWrapUp", false)
+    setState("beatCount", 0)
+    setState("wrapUpPlan", "")
+    setState("wrappedUp", false)
     setState("activeAgentId", null)
     setState("error", null)
     setState("status", "active")
@@ -274,6 +325,19 @@ export function createHuddleState() {
     setState("actionItems", [...items])
   }
 
+  const addDiscoveredFacts = (facts: readonly string[]) => {
+    setState("discoveredFacts", (existing) => mergeHuddleTextList(existing, facts))
+  }
+
+  const addOpenQuestions = (questions: readonly string[]) => {
+    setState("openQuestions", (existing) => mergeHuddleTextList(existing, questions))
+  }
+
+  const setReadyForWrapUp = (value: boolean) => setState("readyForWrapUp", Boolean(value))
+  const setBeatCount = (value: number) => setState("beatCount", Math.max(0, value))
+  const setWrapUpPlan = (plan: string) => setState("wrapUpPlan", plan)
+  const setWrappedUp = (value: boolean) => setState("wrappedUp", Boolean(value))
+
   const setError = (error: string | null) => setState("error", error)
 
   return {
@@ -281,6 +345,7 @@ export function createHuddleState() {
     setRoster,
     toggleSpecialist,
     setMode,
+    setRoundType,
     setTopic,
     setWrapUp,
     setAudioEnabled,
@@ -292,6 +357,12 @@ export function createHuddleState() {
     setTileState,
     addEntry,
     setActionItems,
+    addDiscoveredFacts,
+    addOpenQuestions,
+    setReadyForWrapUp,
+    setBeatCount,
+    setWrapUpPlan,
+    setWrappedUp,
     setError,
   }
 }

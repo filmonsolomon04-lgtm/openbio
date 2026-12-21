@@ -20,16 +20,25 @@ import {
   HUDDLE_MODES,
   HUDDLE_PRESET_CLINICAL_STATS,
   HUDDLE_PRESET_CORE_STRATEGY,
+  HUDDLE_ROUND_TYPES,
   HUDDLE_SPECIALIST_IDS,
   isMockAgencyMode,
+  mergeSpecialistActionItems,
+  sortSpecialistActionItemsByPriority,
   useTeamHuddlePanel,
   validateHuddleRoster,
   type HuddleMode,
+  type HuddleRoundType,
   type HuddleTileStatus,
   type HuddleTranscriptEntry,
 } from "./huddle-state"
 import { createHandsFreeVoiceController, type HandsFreeNotice, type VadState } from "./huddle-vad"
-import { formatHuddleMinutesMarkdown, runHuddleRound } from "./huddle-orchestrator"
+import {
+  formatHuddleMinutesMarkdown,
+  runChairOpening,
+  runDiscoveryBeat,
+  runWrapUpPlan,
+} from "./huddle-orchestrator"
 import { HuddleTile, type HuddleTileReplayState } from "./huddle-tile"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
 import {
@@ -74,6 +83,11 @@ function modeBadgeKey(mode: HuddleMode) {
   return "openbio.huddle.modeBadge.strategy" as const
 }
 
+function roundLabelKey(roundType: HuddleRoundType) {
+  if (roundType === "followup") return "openbio.huddle.round.followup" as const
+  return "openbio.huddle.round.kickoff" as const
+}
+
 function handsFreeStatusKey(state: VadState) {
   if (state === "hearing") return "openbio.huddle.handsFree.hearing" as const
   if (state === "transcribing") return "openbio.huddle.handsFree.transcribing" as const
@@ -105,10 +119,12 @@ export function TeamHuddleView() {
     inputText: string
     activeTab: HuddleTab
     running: boolean
+    opening: boolean
   }>({
     inputText: "",
     activeTab: "transcript",
     running: false,
+    opening: false,
   })
   const handsFree = createHandsFreeVoiceController({
     onAutoSendTranscript: (text) => handleHandsFreeTranscript(text),
@@ -169,7 +185,7 @@ export function TeamHuddleView() {
     const open = panel.open()
     if (open && !wasOpen) {
       huddle.reset()
-      setUi({ inputText: "", activeTab: "transcript", running: false })
+      setUi({ inputText: "", activeTab: "transcript", running: false, opening: false })
       void ensureVoiceStatus()
     }
     if (!open && wasOpen) {
@@ -350,10 +366,70 @@ export function TeamHuddleView() {
     return await waitForAssistantReply(sessionID, messageID, input.signal)
   }
 
-  const startHuddle = () => {
+  const tileIds = () => ["director" as VirtualTeamId, ...huddle.state.roster]
+
+  const settleTileStates = () => {
+    for (const id of tileIds()) {
+      const status = huddle.state.tileStates[id]
+      if (status === "thinking" || status === "speaking") {
+        huddle.setTileState(id, latestStatementFor(id) ? "spoken" : "idle")
+      }
+    }
+  }
+
+  const applyActionItems = (items: readonly SpecialistActionItem[]) => {
+    const merged = mergeSpecialistActionItems(huddle.state.actionItems, items)
+    huddle.setActionItems(
+      isMockAgencyMode(huddle.state.mode) ? sortSpecialistActionItemsByPriority(merged) : merged,
+    )
+  }
+
+  const speakTurn = ({
+    specialist,
+    entry,
+    text,
+  }: {
+    specialist: VirtualTeamMember
+    entry: HuddleTranscriptEntry
+    text: string
+  }) => speakMessage({ key: entry.id, agentId: specialist.id, text, firstMaxChars: 140 })
+
+  const startHuddle = async () => {
     if (!huddle.start()) return
-    setUi({ activeTab: "transcript", inputText: "", running: false })
+    setUi({ activeTab: "transcript", inputText: "", running: true, opening: true })
     void ensureVoiceStatus()
+    huddle.setStatus("running_turn")
+    huddle.setActiveAgent("director")
+    huddle.setTileState("director", "thinking")
+    const abort = new AbortController()
+    roundAbort = abort
+    const result = await runChairOpening({
+      mode: huddle.state.mode,
+      roundType: huddle.state.roundType,
+      topic: huddle.state.topic,
+      roster: huddle.state.roster,
+      priorTurns: [],
+      audioEnabled: huddle.state.audioEnabled,
+      executeTurn: (turn) => executeTurn(turn),
+      speakTurn,
+      onEntry: (entry) => huddle.addEntry(entry),
+      onDirective: (directive) => {
+        if (directive.facts.length > 0) huddle.addDiscoveredFacts(directive.facts)
+        if (directive.openQuestions.length > 0) huddle.addOpenQuestions(directive.openQuestions)
+        if (directive.readyForWrapup) huddle.setReadyForWrapUp(true)
+      },
+      onActionItems: applyActionItems,
+      onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
+      onActiveAgent: (agentId) => huddle.setActiveAgent(agentId),
+      onError: (message) => huddle.setError(message),
+      signal: abort.signal,
+    })
+    if (roundAbort === abort) roundAbort = null
+    huddle.setActiveAgent(null)
+    huddle.setError(result.error ?? null)
+    settleTileStates()
+    if (panel.open()) huddle.setStatus("active")
+    setUi({ running: false, opening: false })
     inputRef?.focus()
   }
 
@@ -371,26 +447,35 @@ export function TeamHuddleView() {
       status: "complete",
     })
     huddle.addEntry(userEntry)
-    setUi({ inputText: "", activeTab: "transcript", running: true })
+    setUi({ inputText: "", activeTab: "transcript", running: true, opening: false })
     huddle.setError(null)
     huddle.setStatus("running_turn")
-    for (const id of huddle.state.roster) huddle.setTileState(id, "idle")
+    for (const id of tileIds()) huddle.setTileState(id, "idle")
 
     const abort = new AbortController()
     roundAbort = abort
-    const result = await runHuddleRound({
-      topic: huddle.state.topic,
-      userMessage: message,
-      roster: huddle.state.roster,
+    const result = await runDiscoveryBeat({
       mode: huddle.state.mode,
+      roundType: huddle.state.roundType,
+      topic: huddle.state.topic,
+      roster: huddle.state.roster,
+      userMessage: message,
       priorTurns,
-      includeWrapUp: huddle.state.wrapUp,
+      discoveredFacts: [...huddle.state.discoveredFacts],
+      openQuestions: [...huddle.state.openQuestions],
+      beatCount: huddle.state.beatCount,
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
-      speakTurn: ({ specialist, entry, text }) =>
-        speakMessage({ key: entry.id, agentId: specialist.id, text, firstMaxChars: 140 }),
+      speakTurn,
       onEntry: (entry) => huddle.addEntry(entry),
-      onActionItems: (items) => huddle.setActionItems(items),
+      onDirective: (directive) => {
+        if (directive.facts.length > 0) huddle.addDiscoveredFacts(directive.facts)
+        if (directive.openQuestions.length > 0) huddle.addOpenQuestions(directive.openQuestions)
+      },
+      onFacts: (facts) => huddle.addDiscoveredFacts(facts),
+      onOpenQuestions: (questions) => huddle.addOpenQuestions(questions),
+      onReadyForWrapUp: (ready) => huddle.setReadyForWrapUp(ready),
+      onActionItems: applyActionItems,
       onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
       onActiveAgent: (agentId) => huddle.setActiveAgent(agentId),
       onError: (message) => huddle.setError(message),
@@ -399,15 +484,54 @@ export function TeamHuddleView() {
     if (roundAbort === abort) roundAbort = null
     huddle.setActiveAgent(null)
     huddle.setError(result.error ?? null)
-    for (const id of huddle.state.roster) {
-      const status = huddle.state.tileStates[id]
-      if (status === "thinking" || status === "speaking") {
-        huddle.setTileState(id, latestStatementFor(id) ? "spoken" : "idle")
-      }
-    }
+    huddle.setReadyForWrapUp(result.readyForWrapup)
+    huddle.setBeatCount(huddle.state.beatCount + 1)
+    settleTileStates()
     if (panel.open()) huddle.setStatus("active")
     setUi("running", false)
     return true
+  }
+
+  const wrapUpAndBuildPlan = async () => {
+    if (ui.running) return
+    if (huddle.state.status === "setup" || huddle.state.entries.length === 0) return
+    const priorTurns = huddle.state.entries.map((entry) => ({ ...entry }))
+    setUi({ running: true, activeTab: "actions" })
+    huddle.setError(null)
+    huddle.setStatus("running_turn")
+    for (const id of tileIds()) huddle.setTileState(id, "idle")
+    const abort = new AbortController()
+    roundAbort = abort
+    const result = await runWrapUpPlan({
+      mode: huddle.state.mode,
+      roundType: huddle.state.roundType,
+      topic: huddle.state.topic,
+      roster: huddle.state.roster,
+      priorTurns,
+      discoveredFacts: [...huddle.state.discoveredFacts],
+      openQuestions: [...huddle.state.openQuestions],
+      actionItems: [...huddle.state.actionItems],
+      audioEnabled: huddle.state.audioEnabled,
+      executeTurn: (turn) => executeTurn(turn),
+      speakTurn,
+      onEntry: (entry) => huddle.addEntry(entry),
+      onActionItems: applyActionItems,
+      onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
+      onActiveAgent: (agentId) => huddle.setActiveAgent(agentId),
+      onError: (message) => huddle.setError(message),
+      signal: abort.signal,
+    })
+    if (roundAbort === abort) roundAbort = null
+    huddle.setActiveAgent(null)
+    huddle.setError(result.error ?? null)
+    if (!result.cancelled && result.wrapUpPlan.trim()) {
+      huddle.setWrapUpPlan(result.wrapUpPlan)
+      huddle.setWrappedUp(true)
+      huddle.setReadyForWrapUp(false)
+    }
+    settleTileStates()
+    if (panel.open()) huddle.setStatus("active")
+    setUi("running", false)
   }
 
   const askTeam = async () => {
@@ -469,8 +593,7 @@ export function TeamHuddleView() {
     navigate(sessionHref(server.key, sessionID))
   }
 
-  const sendItemToAgent = (item: SpecialistActionItem) => {
-    const prompt = formatPlanToAgentPrompt(formatActionItemAgentPrompt(item), labels())
+  const handoffToAgent = (prompt: string) => {
     const projectID = openbioMode.projectID()
     closeForHandoff()
     void (async () => {
@@ -498,16 +621,30 @@ export function TeamHuddleView() {
     })()
   }
 
+  const sendItemToAgent = (item: SpecialistActionItem) => {
+    handoffToAgent(formatPlanToAgentPrompt(formatActionItemAgentPrompt(item), labels()))
+  }
+
+  const sendPlanToAgent = () => {
+    const plan = huddle.state.wrapUpPlan.trim()
+    if (!plan) return
+    handoffToAgent(formatPlanToAgentPrompt(plan, labels()))
+  }
+
   const exportMinutes = () => {
     if (huddle.state.entries.length === 0) return
     const participants: VirtualTeamId[] = [...huddle.state.roster]
-    if (huddle.state.wrapUp && !participants.includes("director")) participants.push("director")
+    if (!participants.includes("director")) participants.unshift("director")
     const markdown = formatHuddleMinutesMarkdown({
       mode: huddle.state.mode,
+      roundType: huddle.state.roundType,
       topic: topicLabel(),
       participants,
       entries: huddle.state.entries,
       actionItems: huddle.state.actionItems,
+      discoveredFacts: huddle.state.discoveredFacts,
+      openQuestions: huddle.state.openQuestions,
+      wrapUpPlan: huddle.state.wrapUpPlan,
     })
     const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" })
     const url = URL.createObjectURL(blob)
@@ -522,6 +659,15 @@ export function TeamHuddleView() {
   }
 
   const canStart = () => validateHuddleRoster(huddle.state.roster).ok
+  const tileMembers = createMemo<VirtualTeamId[]>(() => ["director", ...huddle.state.roster])
+  const latestSpeakerEntry = createMemo(() =>
+    huddle.state.entries
+      .filter((entry) => entry.role === "specialist" && entry.text.trim().length > 0)
+      .at(-1),
+  )
+  const busyAgent = createMemo<VirtualTeamId | null>(
+    () => (activeVoiceAgent() as VirtualTeamId | null) ?? huddle.state.activeAgentId,
+  )
 
   return (
     <Portal>
@@ -624,6 +770,27 @@ export function TeamHuddleView() {
                         <For each={HUDDLE_MODES}>
                           {(mode) => (
                             <option value={mode}>{language.t(modeLabelKey(mode))}</option>
+                          )}
+                        </For>
+                      </select>
+                    </div>
+
+                    <div class="openbio-huddle-setup-field">
+                      <label for="openbio-huddle-round-select" class="openbio-huddle-field-label">
+                        {language.t("openbio.huddle.roundLabel")}
+                      </label>
+                      <select
+                        id="openbio-huddle-round-select"
+                        data-testid="openbio-huddle-round-select"
+                        class="openbio-huddle-mode-select"
+                        value={huddle.state.roundType}
+                        onChange={(event) =>
+                          huddle.setRoundType(event.currentTarget.value as HuddleRoundType)
+                        }
+                      >
+                        <For each={HUDDLE_ROUND_TYPES}>
+                          {(roundType) => (
+                            <option value={roundType}>{language.t(roundLabelKey(roundType))}</option>
                           )}
                         </For>
                       </select>
@@ -746,7 +913,7 @@ export function TeamHuddleView() {
                         data-testid="openbio-huddle-start-btn"
                         class="openbio-huddle-primary-btn"
                         disabled={!canStart()}
-                        onClick={startHuddle}
+                        onClick={() => void startHuddle()}
                       >
                         {language.t("openbio.huddle.start")}
                       </button>
@@ -757,36 +924,15 @@ export function TeamHuddleView() {
             >
               <div class="openbio-huddle-main">
                 <section class="openbio-huddle-stage-column" aria-label={language.t("openbio.huddle.stageLabel")}>
-                  <Show
-                    when={
-                      isMock() &&
-                      huddle.state.status === "active" &&
-                      huddle.state.entries.length === 0 &&
-                      !ui.running
-                    }
-                  >
-                    <div class="openbio-huddle-challenge-starter">
-                      <button
-                        type="button"
-                        data-testid="openbio-huddle-run-challenge-btn"
-                        class="openbio-huddle-challenge-btn"
-                        onClick={() => void submitQuestion(language.t("openbio.huddle.mockOpeningQuestion"))}
-                      >
-                        {language.t("openbio.huddle.runOpeningChallenge")}
-                      </button>
-                      <span class="openbio-huddle-challenge-copy">
-                        {language.t("openbio.huddle.runOpeningChallengeCopy")}
-                      </span>
-                    </div>
-                  </Show>
-                  <div class="openbio-huddle-grid" data-count={huddle.state.roster.length}>
-                    <For each={huddle.state.roster}>
+                  <div class="openbio-huddle-grid" data-count={tileMembers().length}>
+                    <For each={tileMembers()}>
                       {(id) => {
                         const member = getVirtualTeamMember(id)!
                         const latest = () => latestStatementFor(id)
                         return (
                           <HuddleTile
                             member={member}
+                            chair={id === "director"}
                             status={effectiveTileStatus(id)}
                             audioLevel={effectiveTileStatus(id) === "speaking" ? activeAudioLevel() : 0}
                             canReplay={Boolean(latest())}
@@ -797,6 +943,47 @@ export function TeamHuddleView() {
                         )
                       }}
                     </For>
+                  </div>
+
+                  <div
+                    data-testid="openbio-huddle-caption"
+                    data-agent-id={busyAgent() ?? latestSpeakerEntry()?.agentId ?? "director"}
+                    data-state={ui.opening ? "opening" : busyAgent() ? "active" : "latest"}
+                    class="openbio-huddle-caption"
+                  >
+                    <Show
+                      when={ui.opening && huddle.state.entries.length === 0}
+                      fallback={
+                        <Show
+                          when={latestSpeakerEntry()}
+                          fallback={
+                            <Show
+                              when={busyAgent()}
+                              fallback={<span>{language.t("openbio.huddle.captionIdle")}</span>}
+                            >
+                              {(agentId) => (
+                                <span>
+                                  {language.t("openbio.huddle.captionThinking", {
+                                    name: getVirtualTeamMember(agentId())?.name ?? agentId(),
+                                  })}
+                                </span>
+                              )}
+                            </Show>
+                          }
+                        >
+                          {(entry) => (
+                            <>
+                              <span class="openbio-huddle-caption-speaker">
+                                {entry().speakerName}
+                              </span>
+                              <span class="openbio-huddle-caption-text">{entry().text}</span>
+                            </>
+                          )}
+                        </Show>
+                      }
+                    >
+                      <span>{language.t("openbio.huddle.openingCaption")}</span>
+                    </Show>
                   </div>
 
                   <div class="openbio-huddle-control-bar">
@@ -857,6 +1044,20 @@ export function TeamHuddleView() {
                         {language.t("openbio.voice.stop")}
                       </button>
                     </Show>
+                    <button
+                      type="button"
+                      data-testid="openbio-huddle-wrapup-btn"
+                      data-ready={huddle.state.readyForWrapUp ? "true" : "false"}
+                      class="openbio-huddle-wrapup-btn"
+                      classList={{
+                        "openbio-huddle-wrapup-btn-ready": huddle.state.readyForWrapUp,
+                        "openbio-huddle-wrapup-btn-done": huddle.state.wrappedUp,
+                      }}
+                      disabled={ui.running || huddle.state.entries.length === 0}
+                      onClick={() => void wrapUpAndBuildPlan()}
+                    >
+                      {language.t("openbio.huddle.wrapUpPlanButton")}
+                    </button>
                   </div>
 
                   <Show when={handsFree.active() || handsFree.notice() !== null || aiBusy()}>
@@ -921,7 +1122,7 @@ export function TeamHuddleView() {
                 <aside class="openbio-huddle-sidebar" aria-label={language.t("openbio.huddle.sidebarLabel")}>
                   <div class="openbio-huddle-sidebar-head">
                     <span class="openbio-huddle-sidebar-title">
-                      {language.t("openbio.huddle.sidebarTitle")}
+                      {language.t("openbio.huddle.discoverySidebarTitle")}
                     </span>
                     <button
                       type="button"
@@ -933,6 +1134,78 @@ export function TeamHuddleView() {
                     >
                       {language.t("openbio.huddle.exportMinutes")}
                     </button>
+                  </div>
+                  <div class="openbio-huddle-brief" data-testid="openbio-huddle-brief">
+                    <div class="openbio-huddle-brief-block">
+                      <div class="openbio-huddle-brief-label">
+                        {language.t("openbio.huddle.factsLabel")}
+                      </div>
+                      <div
+                        data-testid="openbio-huddle-facts"
+                        class="openbio-huddle-brief-list"
+                      >
+                        <Show
+                          when={huddle.state.discoveredFacts.length > 0}
+                          fallback={
+                            <span class="openbio-huddle-brief-empty">
+                              {language.t("openbio.huddle.factsEmpty")}
+                            </span>
+                          }
+                        >
+                          <ul>
+                            <For each={huddle.state.discoveredFacts}>
+                              {(fact) => <li>{fact}</li>}
+                            </For>
+                          </ul>
+                        </Show>
+                      </div>
+                    </div>
+                    <div class="openbio-huddle-brief-block">
+                      <div class="openbio-huddle-brief-label">
+                        {language.t("openbio.huddle.unknownsLabel")}
+                      </div>
+                      <div
+                        data-testid="openbio-huddle-unknowns"
+                        class="openbio-huddle-brief-list"
+                      >
+                        <Show
+                          when={huddle.state.openQuestions.length > 0}
+                          fallback={
+                            <span class="openbio-huddle-brief-empty">
+                              {language.t("openbio.huddle.unknownsEmpty")}
+                            </span>
+                          }
+                        >
+                          <ul>
+                            <For each={huddle.state.openQuestions}>
+                              {(question) => <li>{question}</li>}
+                            </For>
+                          </ul>
+                        </Show>
+                      </div>
+                    </div>
+                    <Show when={huddle.state.wrappedUp || huddle.state.wrapUpPlan.trim()}>
+                      <div class="openbio-huddle-brief-block openbio-huddle-plan-block">
+                        <div class="openbio-huddle-brief-label">
+                          {language.t("openbio.huddle.scopedPlanLabel")}
+                        </div>
+                        <div
+                          data-testid="openbio-huddle-plan"
+                          class="openbio-huddle-plan"
+                        >
+                          {huddle.state.wrapUpPlan}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="openbio-huddle-send-plan-btn"
+                          class="openbio-huddle-primary-btn openbio-huddle-send-plan-btn"
+                          disabled={ui.running || !huddle.state.wrapUpPlan.trim()}
+                          onClick={sendPlanToAgent}
+                        >
+                          {language.t("openbio.huddle.sendFullPlanToAgent")}
+                        </button>
+                      </div>
+                    </Show>
                   </div>
                   <div class="openbio-huddle-tabs" role="tablist">
                     <button

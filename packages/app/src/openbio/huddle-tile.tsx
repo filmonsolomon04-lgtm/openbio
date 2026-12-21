@@ -32,6 +32,7 @@ export function HuddleTile(props: {
   audioLevel: number
   canReplay: boolean
   replayState: HuddleTileReplayState
+  chair?: boolean
   onReplay: () => void
   onStop: () => void
 }) {
@@ -85,6 +86,7 @@ export function HuddleTile(props: {
     <article
       data-testid="openbio-huddle-tile"
       data-agent-id={props.member.id}
+      data-chair={props.chair ? "true" : undefined}
       data-speaking={isSpeaking() ? "true" : "false"}
       data-state={props.status}
       class="openbio-huddle-tile"
@@ -92,6 +94,7 @@ export function HuddleTile(props: {
         "openbio-huddle-tile-speaking": isSpeaking(),
         "openbio-huddle-tile-thinking": props.status === "thinking",
         "openbio-huddle-tile-spoken": props.status === "spoken",
+        "openbio-huddle-tile-chair": props.chair === true,
       }}
       style={`--openbio-huddle-accent:${props.member.accent};--openbio-huddle-blink-delay:${stagger() * 470}ms;--openbio-huddle-breathe-delay:${stagger() * 330}ms`}
     >
@@ -150,7 +153,9 @@ export function HuddleTile(props: {
       <div class="openbio-huddle-tile-meta">
         <div class="openbio-huddle-tile-identity">
           <div class="openbio-huddle-tile-name">{props.member.name}</div>
-          <div class="openbio-huddle-tile-role">{props.member.title}</div>
+          <div class="openbio-huddle-tile-role">
+            {props.chair ? language.t("openbio.huddle.meetingChair") : props.member.title}
+          </div>
           <span class="openbio-huddle-readonly">{language.t("openbio.huddle.readOnlyBadge")}</span>
         </div>
         <div class="openbio-huddle-tile-controls">

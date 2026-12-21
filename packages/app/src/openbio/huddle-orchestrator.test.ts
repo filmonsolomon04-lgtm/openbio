@@ -15,12 +15,21 @@ import {
   type HuddleTranscriptEntry,
 } from "./huddle-state"
 import {
+  buildChairOpeningPrompt,
+  buildChairRoutingPrompt,
+  buildDiscoverySpecialistPrompt,
   buildHuddleTurnPrompt,
+  buildWrapUpPlanPrompt,
   formatHuddleMinutesMarkdown,
+  HUDDLE_ACTION_ITEM_FORMAT,
   HUDDLE_GAP_ITEM_FORMAT,
   HUDDLE_PROMPT_MARKER,
+  parseChairDirective,
   parseHuddlePromptMessage,
+  runChairOpening,
+  runDiscoveryBeat,
   runHuddleRound,
+  runWrapUpPlan,
   type HuddleTurnExecution,
 } from "./huddle-orchestrator"
 import { getVirtualTeamMember } from "./virtual-team"
@@ -773,8 +782,439 @@ describe("huddle prompt tagging and minutes export", () => {
     expect(markdown).toContain("- **Topic:** Team Huddle")
     expect(markdown).toContain("- **Participants:** Sophie · Regulatory Affairs (sophie-reg)")
     expect(markdown).toContain("_No transcript turns recorded._")
-    expect(markdown).toContain("## Action Items")
+    expect(markdown).toContain("- **Call Round:** Round 1 · Kickoff Discovery")
+    expect(markdown).toContain("## Uncovered Facts / Decisions")
+    expect(markdown).toContain("## Open Unknowns")
+    expect(markdown).toContain("## Specialist Action Items")
     expect(markdown).toContain("_No action items recorded._")
+  })
+})
+
+describe("huddle Elena-chaired iterative discovery call", () => {
+  const marcus = getVirtualTeamMember("marcus-cmc")!
+  const roster = ["sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc"] as const
+
+  test("builds Elena's opening prompt for kickoff and follow-up rounds", () => {
+    const kickoff = buildChairOpeningPrompt({
+      mode: "strategy",
+      roundType: "kickoff",
+      topic: "Phase 1/2 PIND Strategy Review",
+      specialists: roster,
+    })
+    expect(kickoff.startsWith(HUDDLE_PROMPT_MARKER)).toBe(true)
+    expect(kickoff).toContain("You are Elena (director)")
+    expect(kickoff).toContain("Meeting Chair")
+    expect(kickoff).toContain("Round 1 · Kickoff Discovery")
+    expect(kickoff).toContain("2–3 short spoken sentences")
+    expect(kickoff).toContain("Sophie (sophie-reg)")
+    expect(kickoff).toContain("Bob (bob-biostats)")
+    expect(kickoff).toContain("NEXT_SPEAKER: <single_id>")
+    expect(kickoff).toContain("read-only Plan mode")
+    expect(kickoff).not.toContain("closing this")
+
+    const followup = buildChairOpeningPrompt({
+      mode: "mock-fda-pre-ind",
+      roundType: "followup",
+      topic: "Draft review",
+      specialists: roster,
+    })
+    expect(followup).toContain("Follow-up Review Call")
+    expect(followup).toContain("existing workspace drafts")
+    expect(followup).toContain("Mock FDA Pre-IND Meeting Rehearsal")
+    expect(followup).not.toContain("READY_FOR_WRAPUP")
+
+    const parsed = parseHuddlePromptMessage(kickoff)
+    expect(parsed).toMatchObject({
+      mode: "strategy",
+      roundType: "kickoff",
+      stage: "chair-opening",
+      agentId: "director",
+      isWrapUp: false,
+    })
+    const parsedFollowup = parseHuddlePromptMessage(followup)
+    expect(parsedFollowup).toMatchObject({
+      mode: "mock-fda-pre-ind",
+      roundType: "followup",
+      stage: "chair-opening",
+      agentId: "director",
+      isWrapUp: false,
+    })
+  })
+
+  test("builds Elena's routing prompt and parses directives strictly", () => {
+    const prior: HuddleTranscriptEntry[] = [
+      createHuddleEntry({
+        id: "user-1",
+        role: "user",
+        speakerName: "You",
+        text: "We have a Phase 1/2 asset and want a pre-IND briefing.",
+        timestamp: 1,
+      }),
+    ]
+    const prompt = buildChairRoutingPrompt({
+      mode: "strategy",
+      roundType: "kickoff",
+      topic: "Phase 1/2 PIND Strategy Review",
+      specialists: roster,
+      userMessage: "We have a Phase 1/2 asset and want a pre-IND briefing.",
+      priorTurns: prior,
+      discoveredFacts: ["Asset is Phase 1/2"],
+      openQuestions: ["Target indication?"],
+      beatCount: 1,
+    })
+    expect(prompt).toContain("You are Elena (director)")
+    expect(prompt).toContain("max ~25 words")
+    expect(prompt).toContain("FACT: <concise confirmed fact/decision>")
+    expect(prompt).toContain("OPEN: <concise open question>")
+    expect(prompt).toContain("NEXT_SPEAKER: <single_id>")
+    expect(prompt).toContain("READY_FOR_WRAPUP: true")
+    expect(prompt).toContain("Asset is Phase 1/2")
+    expect(prompt).toContain("Target indication?")
+    expect(prompt).toContain("Discovery beat count so far: 1")
+
+    const parsed = parseChairDirective(
+      [
+        "Thanks — that gives us a clear starting point.",
+        "FACT: Asset is Phase 1/2",
+        "FACT: Target is pre-IND briefing",
+        "OPEN: Which agency division should lead?",
+        "NEXT_SPEAKER: sophie-reg, bob-biostats",
+        "NEXT_SPEAKER: jenny-md",
+      ].join("\n"),
+      roster,
+    )
+    expect(parsed.text).toBe("Thanks — that gives us a clear starting point.")
+    expect(parsed.nextSpeaker).toBe("sophie-reg")
+    expect(parsed.facts).toEqual(["Asset is Phase 1/2", "Target is pre-IND briefing"])
+    expect(parsed.openQuestions).toEqual(["Which agency division should lead?"])
+    expect(parsed.readyForWrapup).toBe(false)
+    expect(parsed.text).not.toContain("NEXT_SPEAKER")
+    expect(parsed.text).not.toContain("FACT")
+    expect(parsed.text).not.toContain("OPEN")
+
+    const invalid = parseChairDirective(
+      "Got it.\nNEXT_SPEAKER: unknown-agent\nFACT: **CMC stage is Phase 1**",
+      roster,
+    )
+    expect(invalid.text).toBe("Got it.")
+    expect(invalid.nextSpeaker).toBeNull()
+    expect(invalid.facts).toEqual(["CMC stage is Phase 1"])
+
+    const wrapup = parseChairDirective(
+      [
+        "I think we have enough to put together a solid first draft for you to review — does this feel like a good stopping point?",
+        "NEXT_SPEAKER: bob-biostats",
+        "READY_FOR_WRAPUP: true",
+      ].join("\n"),
+      roster,
+    )
+    expect(wrapup.nextSpeaker).toBeNull()
+    expect(wrapup.readyForWrapup).toBe(true)
+    expect(wrapup.text).not.toContain("READY_FOR_WRAPUP")
+
+    const omitted = parseChairDirective("Let's keep going.", roster)
+    expect(omitted.text).toBe("Let's keep going.")
+    expect(omitted.nextSpeaker).toBeNull()
+    expect(omitted.readyForWrapup).toBe(false)
+  })
+
+  test("builds peer-level discovery specialist prompts with a sharp qualifying question", () => {
+    const prompt = buildDiscoverySpecialistPrompt({
+      mode: "strategy",
+      roundType: "kickoff",
+      topic: "Phase 1/2 PIND Strategy Review",
+      specialist: sophie,
+      userMessage: "We have a Phase 1/2 asset and want a pre-IND briefing.",
+      chairLeadIn: "Let's understand the target indication and regulatory history.",
+      priorTurns: [
+        createHuddleEntry({
+          id: "elena-1",
+          role: "specialist",
+          agentId: "director",
+          speakerName: "Elena",
+          text: "Let's understand the target indication and regulatory history.",
+          timestamp: 1,
+        }),
+      ],
+      discoveredFacts: ["Asset is Phase 1/2"],
+    })
+    expect(prompt).toContain("You are Sophie (sophie-reg)")
+    expect(prompt).toContain("senior peer specialist")
+    expect(prompt).toContain("1–2 crisp, natural spoken sentences")
+    expect(prompt).toContain("max ~45 words")
+    expect(prompt).toContain("ask 1 razor-sharp, high-leverage qualifying question")
+    expect(prompt).toContain("Do NOT dump a full plan")
+    expect(prompt).toContain("read-only Plan mode")
+    expect(prompt).toContain("Asset is Phase 1/2")
+    expect(prompt).toContain("Elena's lead-in")
+    expect(prompt).not.toContain("3–5 concise spoken sentences")
+
+    const followup = buildDiscoverySpecialistPrompt({
+      mode: "mock-ema-sa",
+      roundType: "followup",
+      topic: "Draft review",
+      specialist: marcus,
+      userMessage: "Please review the updated Module 3.",
+    })
+    expect(followup).toContain("changes since the last draft")
+    expect(followup).toContain("do not re-ask basic project questions")
+    expect(followup).toContain("Mock EMA Scientific Advice Rehearsal")
+    expect(followup).toContain("CMC Module 3 and OPQ")
+  })
+
+  test("builds Elena's wrap-up plan prompt with brief, scoped draft plan, action items, and follow-up agenda", () => {
+    const prompt = buildWrapUpPlanPrompt({
+      mode: "strategy",
+      roundType: "kickoff",
+      topic: "Phase 1/2 PIND Strategy Review",
+      specialists: roster,
+      priorTurns: [
+        createHuddleEntry({
+          id: "u1",
+          role: "user",
+          speakerName: "You",
+          text: "We want a pre-IND briefing for a Phase 1/2 asset.",
+          timestamp: 1,
+        }),
+      ],
+      discoveredFacts: ["Asset is Phase 1/2"],
+      openQuestions: ["Confirm CMC release specs"],
+    })
+    expect(prompt).toContain("You are Elena (director)")
+    expect(prompt).toContain("Confirmed Project Brief & Decisions")
+    expect(prompt).toContain("Scoped Draft Plan (for Agent Mode)")
+    expect(prompt).toContain("Specialist Action Items")
+    expect(prompt).toContain("Follow-Up Review Call Agenda")
+    expect(prompt).toContain(HUDDLE_ACTION_ITEM_FORMAT)
+    expect(prompt).toContain("2-sentence spoken closing summary")
+    expect(prompt).toContain("Asset is Phase 1/2")
+    expect(prompt).toContain("Confirm CMC release specs")
+    const parsed = parseHuddlePromptMessage(prompt)
+    expect(parsed).toMatchObject({
+      stage: "wrap-up",
+      agentId: "director",
+      isWrapUp: true,
+    })
+  })
+
+  test("orchestrates opening and beats one speaker at a time — never all 4 specialists", async () => {
+    const executed: string[] = []
+    const spoken: string[] = []
+    const entries: HuddleTranscriptEntry[] = []
+    let id = 0
+    const opening = await runChairOpening({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      mode: "strategy",
+      roundType: "kickoff",
+      createId: () => `open-${++id}`,
+      executeTurn: async (turn) => {
+        executed.push(turn.specialist.id)
+        if (turn.specialist.id === "director") {
+          return [
+            "Welcome everyone — I'm Elena, chairing Round 1 Kickoff Discovery with Sophie and Jenny on the call.",
+            "To get us a strong first draft, what is the asset stage and primary goal for this briefing?",
+            "NEXT_SPEAKER: none",
+          ].join("\n")
+        }
+        return "Specialist should not be called during opening."
+      },
+      speakTurn: async ({ specialist }) => {
+        spoken.push(specialist.id)
+      },
+      onEntry: (entry) => entries.push(entry),
+    })
+    expect(opening.cancelled).toBe(false)
+    expect(opening.error).toBeUndefined()
+    expect(opening.nextSpeaker).toBeNull()
+    expect(executed).toEqual(["director"])
+    expect(spoken).toEqual(["director"])
+    expect(entries).toHaveLength(1)
+    expect(entries[0]!.text).not.toContain("NEXT_SPEAKER")
+    expect(entries[0]!.text).toContain("Kickoff Discovery")
+
+    const beatExecuted: string[] = []
+    const beatEntries: HuddleTranscriptEntry[] = []
+    const facts: string[] = []
+    const openQuestions: string[] = []
+    let ready = false
+    const beat = await runDiscoveryBeat({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      mode: "strategy",
+      roundType: "kickoff",
+      userMessage: "We have a Phase 1/2 asset and want a pre-IND briefing in the US.",
+      priorTurns: entries,
+      discoveredFacts: [],
+      openQuestions: [],
+      beatCount: 0,
+      createId: () => `beat-${++id}`,
+      executeTurn: async (turn) => {
+        beatExecuted.push(turn.specialist.id)
+        if (turn.specialist.id === "director") {
+          return [
+            "Great — that gives us a clear starting point for the briefing.",
+            "FACT: Asset is Phase 1/2",
+            "FACT: Goal is a US pre-IND briefing",
+            "OPEN: Which clinical endpoint anchors the package?",
+            "NEXT_SPEAKER: sophie-reg",
+          ].join("\n")
+        }
+        expect(turn.prompt).toContain("ask 1 razor-sharp, high-leverage qualifying question")
+        return "Quick qualifying question: have you had any prior FDA interaction or feedback on this asset?"
+      },
+      speakTurn: async () => {},
+      onEntry: (entry) => beatEntries.push(entry),
+      onFacts: (items) => facts.push(...items),
+      onOpenQuestions: (items) => openQuestions.push(...items),
+      onReadyForWrapUp: (value) => {
+        ready = value
+      },
+    })
+    expect(beat.cancelled).toBe(false)
+    expect(beat.error).toBeUndefined()
+    // Elena plus exactly ONE called-on specialist — never the full 4-specialist roster.
+    expect(beatExecuted).toEqual(["director", "sophie-reg"])
+    expect(beatExecuted).not.toContain("jenny-md")
+    expect(beatExecuted).not.toContain("bob-biostats")
+    expect(beatExecuted).not.toContain("marcus-cmc")
+    expect(beat.nextSpeaker).toBe("sophie-reg")
+    expect(beatEntries.map((entry) => entry.agentId)).toEqual(["director", "sophie-reg"])
+    expect(beatEntries[0]!.text).toBe("Great — that gives us a clear starting point for the briefing.")
+    expect(beatEntries[1]!.text).toContain("prior FDA interaction")
+    expect(beat.facts).toEqual(["Asset is Phase 1/2", "Goal is a US pre-IND briefing"])
+    expect(facts).toEqual(["Asset is Phase 1/2", "Goal is a US pre-IND briefing"])
+    expect(openQuestions).toEqual(["Which clinical endpoint anchors the package?"])
+    expect(ready).toBe(false)
+
+    const wrapExecuted: string[] = []
+    const wrapReady: boolean[] = []
+    const confirm = await runDiscoveryBeat({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      mode: "strategy",
+      roundType: "kickoff",
+      userMessage: "Use overall survival as the primary endpoint.",
+      priorTurns: [...entries, ...beatEntries],
+      discoveredFacts: beat.facts,
+      openQuestions: beat.openQuestions,
+      beatCount: 1,
+      createId: () => `beat-${++id}`,
+      executeTurn: async (turn) => {
+        wrapExecuted.push(turn.specialist.id)
+        if (turn.specialist.id === "director") {
+          return [
+            "I think we have enough to put together a solid first draft for you to review — does this feel like a good stopping point for this round?",
+            "FACT: Primary endpoint is overall survival",
+            "NEXT_SPEAKER: none",
+            "READY_FOR_WRAPUP: true",
+          ].join("\n")
+        }
+        throw new Error("No specialist should be called when wrapping up.")
+      },
+      speakTurn: async () => {},
+      onReadyForWrapUp: (value) => wrapReady.push(value),
+    })
+    expect(confirm.error).toBeUndefined()
+    expect(wrapExecuted).toEqual(["director"])
+    expect(confirm.readyForWrapup).toBe(true)
+    expect(wrapReady).toEqual([true])
+    expect(confirm.directive.text).toContain("good stopping point")
+    expect(confirm.directive.text).not.toContain("READY_FOR_WRAPUP")
+
+    const planEntries: HuddleTranscriptEntry[] = []
+    let planId = 0
+    const plan = await runWrapUpPlan({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      mode: "strategy",
+      roundType: "kickoff",
+      priorTurns: [...entries, ...beatEntries, ...confirm.entries],
+      discoveredFacts: [...beat.facts, "Primary endpoint is overall survival"],
+      openQuestions: beat.openQuestions,
+      createId: () => `plan-${++planId}`,
+      executeTurn: async (turn) => {
+        expect(turn.isWrapUp).toBe(true)
+        expect(turn.prompt).toContain("Scoped Draft Plan (for Agent Mode)")
+        return [
+          "We have enough for a focused first draft, and the team will regroup on the key clinical and CMC checkpoints.",
+          "",
+          "## Confirmed Project Brief & Decisions",
+          "- Phase 1/2 asset targeting a US pre-IND briefing.",
+          "",
+          "## Scoped Draft Plan (for Agent Mode)",
+          "1. Draft the clinical overview and endpoint rationale.",
+          "2. Add a concise Module 3 gap summary.",
+          "",
+          "## Specialist Action Items",
+          "- **[bob-biostats | High]** Draft endpoint estimand — Pre-specify the overall survival analysis.",
+          "",
+          "## Follow-Up Review Call Agenda",
+          "- Review the endpoint estimand and sensitivity plan.",
+          "- Confirm CMC release specifications.",
+        ].join("\n")
+      },
+      speakTurn: async () => {},
+      onEntry: (entry) => planEntries.push(entry),
+    })
+    expect(plan.error).toBeUndefined()
+    expect(plan.wrapUpPlan).toContain("Scoped Draft Plan (for Agent Mode)")
+    expect(planEntries).toHaveLength(1)
+    expect(planEntries[0]!.agentId).toBe("director")
+  })
+
+  test("includes facts, open unknowns, scoped draft plan, and follow-up agenda in minutes", () => {
+    const wrapUpPlan = [
+      "We have enough for a focused first draft.",
+      "",
+      "## Confirmed Project Brief & Decisions",
+      "- Phase 1/2 asset.",
+      "",
+      "## Scoped Draft Plan (for Agent Mode)",
+      "1. Draft the clinical overview.",
+      "",
+      "## Specialist Action Items",
+      "- **[bob-biostats | High]** Draft endpoint estimand — Pre-specify the overall survival analysis.",
+      "",
+      "## Follow-Up Review Call Agenda",
+      "- Review the endpoint estimand on the follow-up call.",
+    ].join("\n")
+    const markdown = formatHuddleMinutesMarkdown({
+      mode: "strategy",
+      roundType: "followup",
+      topic: "Draft review",
+      participants: ["director", "sophie-reg", "bob-biostats"],
+      entries: [
+        createHuddleEntry({
+          id: "elena-1",
+          role: "specialist",
+          agentId: "director",
+          speakerName: "Elena",
+          text: "Let's review the updated draft.",
+          timestamp: Date.UTC(2026, 0, 1, 9, 0),
+        }),
+      ],
+      actionItems: parseSpecialistActionItems(
+        "- **[bob-biostats | High]** Draft endpoint estimand — Pre-specify the overall survival analysis.",
+      ),
+      discoveredFacts: ["Asset is Phase 1/2", "Primary endpoint is overall survival"],
+      openQuestions: ["Confirm CMC release specifications"],
+      wrapUpPlan,
+    })
+    expect(markdown).toContain("- **Call Round:** Follow-up Review Call")
+    expect(markdown).toContain("## Uncovered Facts / Decisions")
+    expect(markdown).toContain("- Asset is Phase 1/2")
+    expect(markdown).toContain("- Primary endpoint is overall survival")
+    expect(markdown).toContain("## Open Unknowns")
+    expect(markdown).toContain("- Confirm CMC release specifications")
+    expect(markdown).toContain("## Scoped Draft Plan")
+    expect(markdown).toContain("1. Draft the clinical overview.")
+    expect(markdown).toContain("## Specialist Action Items")
+    expect(markdown).toContain(
+      "- **[bob-biostats | High]** Draft endpoint estimand — Pre-specify the overall survival analysis.",
+    )
+    expect(markdown).toContain("## Follow-Up Review Call Agenda")
+    expect(markdown).toContain("- Review the endpoint estimand on the follow-up call.")
   })
 })
 
