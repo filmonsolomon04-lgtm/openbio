@@ -27,6 +27,35 @@ export const HUDDLE_SPECIALIST_IDS: readonly VirtualTeamId[] = VIRTUAL_TEAM_MEMB
   isDirectConsultSpecialist(member.id),
 ).map((member) => member.id)
 
+export type HuddleMode = "strategy" | "mock-fda-pre-ind" | "mock-fda-type-c" | "mock-ema-sa"
+
+export const HUDDLE_MODES: readonly HuddleMode[] = [
+  "strategy",
+  "mock-fda-pre-ind",
+  "mock-fda-type-c",
+  "mock-ema-sa",
+]
+
+export const HUDDLE_DEFAULT_MODE: HuddleMode = "strategy"
+
+export const HUDDLE_MOCK_AGENCY_SPECIALISTS: readonly VirtualTeamId[] = [
+  "sophie-reg",
+  "jenny-md",
+  "bob-biostats",
+  "marcus-cmc",
+]
+
+export const HUDDLE_MODE_PRESETS: Record<HuddleMode, readonly VirtualTeamId[]> = {
+  strategy: HUDDLE_DEFAULT_SPECIALISTS,
+  "mock-fda-pre-ind": HUDDLE_MOCK_AGENCY_SPECIALISTS,
+  "mock-fda-type-c": HUDDLE_MOCK_AGENCY_SPECIALISTS,
+  "mock-ema-sa": HUDDLE_MOCK_AGENCY_SPECIALISTS,
+}
+
+export function isMockAgencyMode(mode: HuddleMode) {
+  return mode === "mock-fda-pre-ind" || mode === "mock-fda-type-c" || mode === "mock-ema-sa"
+}
+
 export type HuddleStatus = "setup" | "active" | "running_turn" | "ended"
 export type HuddleTileStatus = "idle" | "thinking" | "speaking" | "spoken"
 export type HuddleEntryStatus = "complete" | "speaking" | "error" | "stopped"
@@ -88,8 +117,24 @@ export function extractHuddleActionItems(text: string) {
   return parseSpecialistActionItems(text)
 }
 
+const PRIORITY_RANK: Record<SpecialistActionItem["priority"], number> = {
+  High: 0,
+  Medium: 1,
+  Low: 2,
+}
+
+export function sortSpecialistActionItemsByPriority(
+  items: readonly SpecialistActionItem[],
+): SpecialistActionItem[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => PRIORITY_RANK[a.item.priority] - PRIORITY_RANK[b.item.priority] || a.index - b.index)
+    .map(({ item }) => item)
+}
+
 export type HuddleState = {
   status: HuddleStatus
+  mode: HuddleMode
   topic: string
   roster: VirtualTeamId[]
   wrapUp: boolean
@@ -104,6 +149,7 @@ export type HuddleState = {
 export function createDefaultHuddleState(): HuddleState {
   return {
     status: "setup",
+    mode: HUDDLE_DEFAULT_MODE,
     topic: "",
     roster: [...HUDDLE_DEFAULT_SPECIALISTS],
     wrapUp: true,
@@ -165,8 +211,22 @@ export function createHuddleState() {
     setRoster([...current, id])
   }
 
+  const setMode = (mode: HuddleMode) => {
+    if (!HUDDLE_MODES.includes(mode)) return
+    setState("mode", mode)
+    const preset = HUDDLE_MODE_PRESETS[mode]
+    setRoster(preset)
+    if (isMockAgencyMode(mode)) setState("wrapUp", true)
+  }
+
   const setTopic = (topic: string) => setState("topic", topic)
-  const setWrapUp = (value: boolean) => setState("wrapUp", Boolean(value))
+  const setWrapUp = (value: boolean) => {
+    if (isMockAgencyMode(state.mode)) {
+      setState("wrapUp", true)
+      return
+    }
+    setState("wrapUp", Boolean(value))
+  }
   const setAudioEnabled = (value: boolean) => setState("audioEnabled", Boolean(value))
   const setStatus = (status: HuddleStatus) => setState("status", status)
 
@@ -177,6 +237,7 @@ export function createHuddleState() {
       setState("error", validation.error)
       return false
     }
+    if (isMockAgencyMode(state.mode)) setState("wrapUp", true)
     setState("roster", [...validation.ids])
     setState(
       "tileStates",
@@ -219,6 +280,7 @@ export function createHuddleState() {
     state,
     setRoster,
     toggleSpecialist,
+    setMode,
     setTopic,
     setWrapUp,
     setAudioEnabled,

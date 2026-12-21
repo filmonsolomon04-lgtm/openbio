@@ -149,6 +149,7 @@ export type SpeakMessageInput = {
   key: string
   agentId?: string
   text: string
+  firstMaxChars?: number
 }
 
 type ActiveSession = {
@@ -462,7 +463,9 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     setActiveAgent(input.agentId ?? null)
 
     const cleaned = cleanTextForSpeech(input.text)
-    const chunks = splitSpeechChunks(cleaned)
+    const chunks = input.firstMaxChars
+      ? splitSpeechChunks(cleaned, { firstMaxChars: input.firstMaxChars })
+      : splitSpeechChunks(cleaned)
     if (chunks.length === 0) {
       stopLevelMeter()
       setActiveAgent(null)

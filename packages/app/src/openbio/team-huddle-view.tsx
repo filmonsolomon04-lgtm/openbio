@@ -14,7 +14,21 @@ import { Identifier } from "@/utils/id"
 import { formatActionItemAgentPrompt, type SpecialistActionItem } from "./meeting-minutes"
 import { formatPlanToAgentPrompt, queuePromptPrefill, type HandoffLabels } from "./handoff"
 import { readPair, useOpenBioMode, writePair } from "./pair"
-import { useTeamHuddlePanel, createHuddleEntry, createHuddleState, HUDDLE_PRESET_CLINICAL_STATS, HUDDLE_PRESET_CORE_STRATEGY, HUDDLE_SPECIALIST_IDS, validateHuddleRoster, type HuddleTileStatus, type HuddleTranscriptEntry } from "./huddle-state"
+import {
+  createHuddleEntry,
+  createHuddleState,
+  HUDDLE_MODES,
+  HUDDLE_PRESET_CLINICAL_STATS,
+  HUDDLE_PRESET_CORE_STRATEGY,
+  HUDDLE_SPECIALIST_IDS,
+  isMockAgencyMode,
+  useTeamHuddlePanel,
+  validateHuddleRoster,
+  type HuddleMode,
+  type HuddleTileStatus,
+  type HuddleTranscriptEntry,
+} from "./huddle-state"
+import { createHandsFreeVoiceController, type HandsFreeNotice, type VadState } from "./huddle-vad"
 import { runHuddleRound } from "./huddle-orchestrator"
 import { HuddleTile, type HuddleTileReplayState } from "./huddle-tile"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
@@ -46,6 +60,34 @@ function formatTimestamp(timestamp: number, locale: string) {
   }
 }
 
+function modeLabelKey(mode: HuddleMode) {
+  if (mode === "mock-fda-pre-ind") return "openbio.huddle.mode.mockFdaPreInd" as const
+  if (mode === "mock-fda-type-c") return "openbio.huddle.mode.mockFdaTypeC" as const
+  if (mode === "mock-ema-sa") return "openbio.huddle.mode.mockEmaSa" as const
+  return "openbio.huddle.mode.strategy" as const
+}
+
+function modeBadgeKey(mode: HuddleMode) {
+  if (mode === "mock-fda-pre-ind") return "openbio.huddle.modeBadge.fdaPreInd" as const
+  if (mode === "mock-fda-type-c") return "openbio.huddle.modeBadge.fdaTypeC" as const
+  if (mode === "mock-ema-sa") return "openbio.huddle.modeBadge.emaSa" as const
+  return "openbio.huddle.modeBadge.strategy" as const
+}
+
+function handsFreeStatusKey(state: VadState) {
+  if (state === "hearing") return "openbio.huddle.handsFree.hearing" as const
+  if (state === "transcribing") return "openbio.huddle.handsFree.transcribing" as const
+  if (state === "paused_for_ai") return "openbio.huddle.handsFree.pausedForAi" as const
+  return "openbio.huddle.handsFree.listening" as const
+}
+
+function handsFreeNoticeKey(notice: HandsFreeNotice) {
+  if (notice === "mic-denied") return "openbio.huddle.handsFree.notice.micDenied" as const
+  if (notice === "mic-unsupported") return "openbio.huddle.handsFree.notice.micUnsupported" as const
+  if (notice === "transcribe-failed") return "openbio.huddle.handsFree.notice.transcribeFailed" as const
+  return "openbio.huddle.handsFree.notice.micError" as const
+}
+
 export function TeamHuddleView() {
   const language = useLanguage()
   const local = useLocal()
@@ -67,6 +109,9 @@ export function TeamHuddleView() {
     inputText: "",
     activeTab: "transcript",
     running: false,
+  })
+  const handsFree = createHandsFreeVoiceController({
+    onAutoSendTranscript: (text) => handleHandsFreeTranscript(text),
   })
 
   let inputRef: HTMLTextAreaElement | undefined
@@ -95,6 +140,10 @@ export function TeamHuddleView() {
   const activeVoiceAgent = createMemo(() =>
     voiceState.playbackPhase !== "idle" ? activeAgentId() : null,
   )
+  const isMock = createMemo(() => isMockAgencyMode(huddle.state.mode))
+  const aiBusy = createMemo(
+    () => ui.running || activeVoiceAgent() !== null || voiceState.playbackPhase !== "idle",
+  )
 
   const stopRound = () => {
     const abort = roundAbort
@@ -103,9 +152,15 @@ export function TeamHuddleView() {
     stopSpeaking()
   }
 
+  const interruptAndSpeak = () => {
+    stopRound()
+    if (handsFree.active()) handsFree.resumeListening()
+  }
+
   const leaveHuddle = () => {
     stopRound()
     stopSpeaking()
+    handsFree.stop()
     huddle.end()
     panel.closeHuddle()
   }
@@ -120,15 +175,37 @@ export function TeamHuddleView() {
     if (!open && wasOpen) {
       stopRound()
       stopSpeaking()
+      handsFree.stop()
     }
     wasOpen = open
   })
 
+  createEffect(() => {
+    if (!handsFree.active()) return
+    const busy = ui.running || activeVoiceAgent() !== null || voiceState.playbackPhase !== "idle"
+    const state = handsFree.state()
+    if (busy) {
+      if (state !== "paused_for_ai") handsFree.pauseForAi()
+      return
+    }
+    if (state === "paused_for_ai") handsFree.resumeListening()
+  })
+
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !panel.open()) return
+      if (!panel.open()) return
+      if (event.key === "Escape") {
+        event.preventDefault()
+        leaveHuddle()
+        return
+      }
+      if (event.code !== "Space" && event.key !== " ") return
+      if (event.repeat || !aiBusy()) return
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return
       event.preventDefault()
-      leaveHuddle()
+      interruptAndSpeak()
     }
     window.addEventListener("keydown", onKeyDown)
     onCleanup(() => window.removeEventListener("keydown", onKeyDown))
@@ -137,6 +214,7 @@ export function TeamHuddleView() {
   onCleanup(() => {
     stopRound()
     stopSpeaking()
+    handsFree.stop()
   })
 
   const latestStatementFor = (agentId: VirtualTeamId) =>
@@ -161,6 +239,7 @@ export function TeamHuddleView() {
       key: `huddle-replay:${agentId}:${latest.id}`,
       agentId,
       text: latest.text,
+      firstMaxChars: 140,
     })
   }
 
@@ -278,12 +357,12 @@ export function TeamHuddleView() {
     inputRef?.focus()
   }
 
-  const askTeam = async () => {
-    if (ui.running) return
-    const message = ui.inputText.trim()
-    if (!message) return
-    if (huddle.state.status === "setup" && !huddle.start()) return
-    if (huddle.state.status !== "active") return
+  const submitQuestion = async (rawMessage: string) => {
+    if (ui.running) return false
+    const message = rawMessage.trim()
+    if (!message) return false
+    if (huddle.state.status === "setup" && !huddle.start()) return false
+    if (huddle.state.status !== "active") return false
     const priorTurns = huddle.state.entries.map((entry) => ({ ...entry }))
     const userEntry = createHuddleEntry({
       role: "user",
@@ -303,12 +382,13 @@ export function TeamHuddleView() {
       topic: huddle.state.topic,
       userMessage: message,
       roster: huddle.state.roster,
+      mode: huddle.state.mode,
       priorTurns,
       includeWrapUp: huddle.state.wrapUp,
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
       speakTurn: ({ specialist, entry, text }) =>
-        speakMessage({ key: entry.id, agentId: specialist.id, text }),
+        speakMessage({ key: entry.id, agentId: specialist.id, text, firstMaxChars: 140 }),
       onEntry: (entry) => huddle.addEntry(entry),
       onActionItems: (items) => huddle.setActionItems(items),
       onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
@@ -327,6 +407,29 @@ export function TeamHuddleView() {
     }
     if (panel.open()) huddle.setStatus("active")
     setUi("running", false)
+    return true
+  }
+
+  const askTeam = async () => {
+    await submitQuestion(ui.inputText)
+  }
+
+  async function handleHandsFreeTranscript(text: string) {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    handsFree.pauseForAi()
+    const started = await submitQuestion(trimmed)
+    if (!started && handsFree.active() && handsFree.state() === "paused_for_ai") {
+      handsFree.resumeListening()
+    }
+  }
+
+  const toggleHandsFree = async () => {
+    if (handsFree.active()) {
+      handsFree.stop()
+      return
+    }
+    await handsFree.start()
   }
 
   const closeForHandoff = () => {
@@ -435,6 +538,15 @@ export function TeamHuddleView() {
                     <span class="openbio-huddle-readonly-badge">
                       {language.t("openbio.huddle.readOnlyPlanBadge")}
                     </span>
+                    <Show when={isMock()}>
+                      <span class="openbio-huddle-dot" aria-hidden="true" />
+                      <span
+                        data-testid="openbio-huddle-mode-badge"
+                        class="openbio-huddle-mode-badge"
+                      >
+                        {language.t(modeBadgeKey(huddle.state.mode))}
+                      </span>
+                    </Show>
                   </div>
                 </div>
               </div>
@@ -473,6 +585,25 @@ export function TeamHuddleView() {
                     <div class="openbio-huddle-setup-head">
                       <h2>{language.t("openbio.huddle.setupTitle")}</h2>
                       <p>{language.t("openbio.huddle.setupCopy")}</p>
+                    </div>
+
+                    <div class="openbio-huddle-setup-field">
+                      <label for="openbio-huddle-mode-select" class="openbio-huddle-field-label">
+                        {language.t("openbio.huddle.modeLabel")}
+                      </label>
+                      <select
+                        id="openbio-huddle-mode-select"
+                        data-testid="openbio-huddle-mode-select"
+                        class="openbio-huddle-mode-select"
+                        value={huddle.state.mode}
+                        onChange={(event) => huddle.setMode(event.currentTarget.value as HuddleMode)}
+                      >
+                        <For each={HUDDLE_MODES}>
+                          {(mode) => (
+                            <option value={mode}>{language.t(modeLabelKey(mode))}</option>
+                          )}
+                        </For>
+                      </select>
                     </div>
 
                     <div class="openbio-huddle-presets">
@@ -559,11 +690,15 @@ export function TeamHuddleView() {
                       />
                     </div>
 
-                    <label class="openbio-huddle-wrapup-toggle">
+                    <label
+                      class="openbio-huddle-wrapup-toggle"
+                      classList={{ "openbio-huddle-wrapup-toggle-locked": isMock() }}
+                    >
                       <input
                         type="checkbox"
                         data-testid="openbio-huddle-wrapup-toggle"
                         checked={huddle.state.wrapUp}
+                        disabled={isMock()}
                         onChange={(event) => huddle.setWrapUp(event.currentTarget.checked)}
                       />
                       <span>
@@ -599,6 +734,28 @@ export function TeamHuddleView() {
             >
               <div class="openbio-huddle-main">
                 <section class="openbio-huddle-stage-column" aria-label={language.t("openbio.huddle.stageLabel")}>
+                  <Show
+                    when={
+                      isMock() &&
+                      huddle.state.status === "active" &&
+                      huddle.state.entries.length === 0 &&
+                      !ui.running
+                    }
+                  >
+                    <div class="openbio-huddle-challenge-starter">
+                      <button
+                        type="button"
+                        data-testid="openbio-huddle-run-challenge-btn"
+                        class="openbio-huddle-challenge-btn"
+                        onClick={() => void submitQuestion(language.t("openbio.huddle.mockOpeningQuestion"))}
+                      >
+                        {language.t("openbio.huddle.runOpeningChallenge")}
+                      </button>
+                      <span class="openbio-huddle-challenge-copy">
+                        {language.t("openbio.huddle.runOpeningChallengeCopy")}
+                      </span>
+                    </div>
+                  </Show>
                   <div class="openbio-huddle-grid" data-count={huddle.state.roster.length}>
                     <For each={huddle.state.roster}>
                       {(id) => {
@@ -620,8 +777,20 @@ export function TeamHuddleView() {
                   </div>
 
                   <div class="openbio-huddle-control-bar">
+                    <button
+                      type="button"
+                      data-testid="openbio-huddle-handsfree-btn"
+                      class="openbio-huddle-handsfree-btn"
+                      classList={{ "openbio-huddle-handsfree-btn-on": handsFree.active() }}
+                      aria-pressed={handsFree.active()}
+                      title={language.t("openbio.huddle.handsFree.label")}
+                      onClick={() => void toggleHandsFree()}
+                    >
+                      <span class="openbio-huddle-handsfree-dot" aria-hidden="true" />
+                      {language.t("openbio.huddle.handsFree.label")}
+                    </button>
                     <VoiceBriefButton
-                      disabled={ui.running}
+                      disabled={ui.running || handsFree.active()}
                       onTranscript={(text) => {
                         setUi("inputText", ui.inputText ? `${ui.inputText} ${text}` : text)
                         inputRef?.focus()
@@ -667,6 +836,58 @@ export function TeamHuddleView() {
                     </Show>
                   </div>
 
+                  <Show when={handsFree.active() || handsFree.notice() !== null || aiBusy()}>
+                    <div class="openbio-huddle-call-strip">
+                      <Show when={handsFree.active()}>
+                        <div
+                          data-testid="openbio-huddle-handsfree-status"
+                          data-state={handsFree.state()}
+                          class="openbio-huddle-handsfree-status"
+                          role="status"
+                        >
+                          <span class="openbio-huddle-handsfree-status-dot" aria-hidden="true" />
+                          <span>{language.t(handsFreeStatusKey(handsFree.state()))}</span>
+                          <span class="openbio-huddle-mic-meter" aria-hidden="true">
+                            <span
+                              class="openbio-huddle-mic-meter-fill"
+                              style={{ width: `${Math.round(handsFree.micLevel() * 100)}%` }}
+                            />
+                          </span>
+                        </div>
+                      </Show>
+                      <Show when={handsFree.notice()}>
+                        {(notice) => (
+                          <span
+                            data-testid="openbio-huddle-handsfree-notice"
+                            class="openbio-huddle-handsfree-notice"
+                            role="alert"
+                          >
+                            <span>{language.t(handsFreeNoticeKey(notice()))}</span>
+                            <button
+                              type="button"
+                              class="openbio-voice-error-dismiss"
+                              aria-label={language.t("openbio.voice.error.dismiss")}
+                              title={language.t("openbio.voice.error.dismiss")}
+                              onClick={() => handsFree.dismissNotice()}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        )}
+                      </Show>
+                      <Show when={aiBusy()}>
+                        <button
+                          type="button"
+                          data-testid="openbio-huddle-interrupt-btn"
+                          class="openbio-huddle-interrupt-btn"
+                          onClick={() => interruptAndSpeak()}
+                        >
+                          {language.t("openbio.huddle.handsFree.interrupt")}
+                        </button>
+                      </Show>
+                    </div>
+                  </Show>
+
                   <Show when={errorText()}>
                     <div role="alert" class="openbio-huddle-error openbio-huddle-error-inline">
                       {errorText()}
@@ -696,7 +917,9 @@ export function TeamHuddleView() {
                       aria-selected={ui.activeTab === "actions"}
                       onClick={() => setUi("activeTab", "actions")}
                     >
-                      {language.t("openbio.huddle.actionItemsTab", { count: huddle.state.actionItems.length })}
+                      {isMock()
+                        ? language.t("openbio.huddle.gapListTab", { count: huddle.state.actionItems.length })
+                        : language.t("openbio.huddle.actionItemsTab", { count: huddle.state.actionItems.length })}
                     </button>
                   </div>
 
@@ -708,7 +931,9 @@ export function TeamHuddleView() {
                           when={huddle.state.actionItems.length > 0}
                           fallback={
                             <div class="openbio-huddle-empty">
-                              {language.t("openbio.huddle.noActionItems")}
+                              {isMock()
+                                ? language.t("openbio.huddle.noGapItems")
+                                : language.t("openbio.huddle.noActionItems")}
                             </div>
                           }
                         >

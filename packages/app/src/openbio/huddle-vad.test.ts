@@ -1,0 +1,163 @@
+import { describe, expect, test } from "bun:test"
+import {
+  DEFAULT_VAD_CONFIG,
+  createVadDetector,
+  evaluateVadLevel,
+  type VadEvent,
+} from "./huddle-vad"
+
+describe("evaluateVadLevel", () => {
+  test("compares clamped RMS against the speech threshold", () => {
+    expect(DEFAULT_VAD_CONFIG).toEqual({
+      speechThreshold: 0.025,
+      minSpeechMs: 400,
+      silenceMs: 1500,
+      maxUtteranceMs: 45000,
+    })
+    expect(evaluateVadLevel(0)).toEqual({ level: 0, isSpeech: false })
+    expect(evaluateVadLevel(0.0249)).toEqual({ level: 0.0249, isSpeech: false })
+    expect(evaluateVadLevel(0.025)).toEqual({ level: 0.025, isSpeech: true })
+    expect(evaluateVadLevel(0.4)).toEqual({ level: 0.4, isSpeech: true })
+    expect(evaluateVadLevel(2)).toEqual({ level: 1, isSpeech: true })
+    expect(evaluateVadLevel(-0.2)).toEqual({ level: 0, isSpeech: false })
+    expect(evaluateVadLevel(Number.NaN)).toEqual({ level: 0, isSpeech: false })
+    expect(evaluateVadLevel(0.03, { speechThreshold: 0.05 })).toEqual({ level: 0.03, isSpeech: false })
+  })
+})
+
+describe("createVadDetector", () => {
+  test("ignores ambient noise while listening", () => {
+    const events: VadEvent[] = []
+    const detector = createVadDetector({}, (event) => events.push(event))
+    expect(detector.getState()).toBe("off")
+    detector.startListening()
+    expect(detector.getState()).toBe("listening")
+
+    for (let time = 0; time <= 3200; time += 100) {
+      expect(detector.processLevel(0.01, time)).toEqual([])
+      expect(detector.getState()).toBe("listening")
+    }
+    expect(events).toEqual([])
+    detector.stop()
+    expect(detector.getState()).toBe("off")
+  })
+
+  test("discards a short spike shorter than minSpeechMs instead of uploading it", () => {
+    const events: VadEvent[] = []
+    const detector = createVadDetector({}, (event) => events.push(event))
+    detector.startListening()
+
+    expect(detector.processLevel(0.2, 0).map((event) => event.type)).toEqual(["startCapture"])
+    expect(detector.getState()).toBe("hearing")
+    detector.processLevel(0.2, 100)
+    detector.processLevel(0.01, 200)
+
+    // 1500 ms after the last speech frame at 100 ms, the brief 200 ms spike is discarded.
+    const discarded = detector.processLevel(0, 1600)
+    expect(discarded).toEqual([
+      { type: "discardCapture", reason: "too-short", speechMs: 200, durationMs: 1600 },
+    ])
+    expect(detector.getState()).toBe("listening")
+    expect(events.map((event) => event.type)).toEqual(["startCapture", "discardCapture"])
+
+    // A second valid utterance still works after a discarded noise spike.
+    expect(detector.processLevel(0.2, 2000).map((event) => event.type)).toEqual(["startCapture"])
+    expect(detector.getState()).toBe("hearing")
+  })
+
+  test("commits valid speech after 1500 ms of silence", () => {
+    const events: VadEvent[] = []
+    const detector = createVadDetector({}, (event) => events.push(event))
+    detector.startListening()
+
+    expect(detector.processLevel(0.2, 0).map((event) => event.type)).toEqual(["startCapture"])
+    detector.processLevel(0.2, 200)
+    detector.processLevel(0.2, 400)
+    detector.processLevel(0.2, 500)
+    expect(detector.processLevel(0.01, 600)).toEqual([])
+    expect(detector.processLevel(0.01, 1000)).toEqual([])
+    expect(detector.getState()).toBe("hearing")
+
+    const committed = detector.processLevel(0, 2000)
+    expect(committed).toEqual([
+      { type: "commitCapture", reason: "silence", speechMs: 600, durationMs: 2000 },
+    ])
+    expect(detector.getState()).toBe("transcribing")
+    expect(events.map((event) => event.type)).toEqual(["startCapture", "commitCapture"])
+  })
+
+  test("commits a continuous utterance cleanly at the max-duration cap", () => {
+    const events: VadEvent[] = []
+    const detector = createVadDetector({}, (event) => events.push(event))
+    detector.startListening()
+
+    for (let time = 0; time < DEFAULT_VAD_CONFIG.maxUtteranceMs; time += 100) {
+      expect(detector.processLevel(0.2, time).length).toBe(time === 0 ? 1 : 0)
+    }
+    expect(detector.getState()).toBe("hearing")
+
+    const committed = detector.processLevel(0.2, DEFAULT_VAD_CONFIG.maxUtteranceMs)
+    expect(committed).toEqual([
+      { type: "commitCapture", reason: "max-duration", speechMs: 45000, durationMs: 45000 },
+    ])
+    expect(detector.getState()).toBe("transcribing")
+    expect(events.map((event) => event.type)).toEqual(["startCapture", "commitCapture"])
+  })
+
+  test("pauseForAi discards partial capture, suppresses echo, and resumeListening re-arms cleanly", () => {
+    const events: VadEvent[] = []
+    const detector = createVadDetector({}, (event) => events.push(event))
+    detector.startListening()
+
+    expect(detector.processLevel(0.2, 0).map((event) => event.type)).toEqual(["startCapture"])
+    detector.processLevel(0.2, 100)
+    expect(detector.getState()).toBe("hearing")
+
+    expect(detector.pauseForAi()).toEqual([
+      { type: "discardCapture", reason: "paused", speechMs: 100, durationMs: 100 },
+    ])
+    expect(detector.getState()).toBe("paused_for_ai")
+
+    // Specialist speech/echo is fully ignored while paused.
+    expect(detector.processLevel(0.9, 200)).toEqual([])
+    expect(detector.processLevel(0.9, 500)).toEqual([])
+    expect(detector.processLevel(0.9, 2000)).toEqual([])
+    expect(detector.getState()).toBe("paused_for_ai")
+
+    detector.resumeListening()
+    expect(detector.getState()).toBe("listening")
+    expect(detector.processLevel(0.2, 3000).map((event) => event.type)).toEqual(["startCapture"])
+    expect(detector.getState()).toBe("hearing")
+    expect(events.map((event) => event.type)).toEqual([
+      "startCapture",
+      "discardCapture",
+      "startCapture",
+    ])
+
+    // Pausing while listening suppresses capture without emitting a discard.
+    const idle = createVadDetector()
+    idle.startListening()
+    expect(idle.pauseForAi()).toEqual([])
+    expect(idle.getState()).toBe("paused_for_ai")
+    expect(idle.processLevel(0.5, 100)).toEqual([])
+    idle.resumeListening()
+    expect(idle.processLevel(0.5, 200).map((event) => event.type)).toEqual(["startCapture"])
+  })
+
+  test("supports custom thresholds and ignores levels while off or transcribing", () => {
+    const detector = createVadDetector({ speechThreshold: 0.1, minSpeechMs: 200, silenceMs: 500 })
+    expect(detector.processLevel(0.5, 0)).toEqual([])
+    detector.startListening()
+    expect(detector.processLevel(0.08, 0)).toEqual([])
+    expect(detector.processLevel(0.2, 100).map((event) => event.type)).toEqual(["startCapture"])
+    detector.processLevel(0.2, 300)
+    expect(detector.processLevel(0, 400)).toEqual([])
+    expect(detector.processLevel(0, 900).map((event) => event.type)).toEqual(["commitCapture"])
+    expect(detector.getState()).toBe("transcribing")
+    expect(detector.processLevel(0.9, 1000)).toEqual([])
+    detector.resumeListening()
+    expect(detector.processLevel(0.9, 1100).map((event) => event.type)).toEqual(["startCapture"])
+    detector.stop()
+    expect(detector.processLevel(0.9, 1200)).toEqual([])
+  })
+})

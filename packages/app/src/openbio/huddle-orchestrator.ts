@@ -1,6 +1,12 @@
 import { parseSpecialistActionItems, type SpecialistActionItem } from "./meeting-minutes"
-import { extractHuddleActionItems, mergeSpecialistActionItems, validateHuddleRoster } from "./huddle-state"
-import type { HuddleTileStatus, HuddleTranscriptEntry } from "./huddle-state"
+import {
+  extractHuddleActionItems,
+  isMockAgencyMode,
+  mergeSpecialistActionItems,
+  sortSpecialistActionItemsByPriority,
+  validateHuddleRoster,
+} from "./huddle-state"
+import type { HuddleMode, HuddleTileStatus, HuddleTranscriptEntry } from "./huddle-state"
 import {
   getVirtualTeamMember,
   getVirtualTeamMembers,
@@ -11,6 +17,8 @@ import {
 
 export const HUDDLE_ACTION_ITEM_FORMAT =
   "- **[<agentId> | <High|Medium|Low>]** <Action Title> — <Concrete task or suggested prompt>"
+export const HUDDLE_GAP_ITEM_FORMAT =
+  "- **[<agentId> | <High|Medium|Low>]** <Gap Title> — <Remediation action>"
 
 const VALID_AGENT_IDS = VIRTUAL_TEAM_MEMBERS.map((member) => member.id)
 
@@ -20,6 +28,36 @@ export type BuildHuddleTurnPromptInput = {
   specialist: VirtualTeamMember
   priorTurns?: readonly HuddleTranscriptEntry[]
   isWrapUp?: boolean
+  mode?: HuddleMode
+}
+
+export function mockAgencyMeetingName(mode: HuddleMode) {
+  if (mode === "mock-fda-pre-ind") return "Mock FDA Pre-IND Meeting Rehearsal"
+  if (mode === "mock-fda-type-c") return "Mock FDA Type C Meeting Rehearsal"
+  if (mode === "mock-ema-sa") return "Mock EMA Scientific Advice Rehearsal"
+  return "Strategy Huddle"
+}
+
+export function mockAgencyMeetingFocus(mode: HuddleMode) {
+  if (mode === "mock-fda-pre-ind") return "FDA Pre-IND alignment and briefing package questions"
+  if (mode === "mock-fda-type-c") return "FDA Type C alignment, endpoint, and bridging questions"
+  if (mode === "mock-ema-sa") return "EMA SAWP / CHMP scientific advice and EU alignment"
+  return ""
+}
+
+export function mockAgencyDivisionLens(member: VirtualTeamMember) {
+  const lenses: Partial<Record<VirtualTeamId, string>> = {
+    "sophie-reg": "Regulatory pathway and agency questions",
+    "jenny-md": "Clinical endpoints and safety",
+    "bob-biostats": "Biostatistics power and estimands",
+    "marcus-cmc": "CMC Module 3 and OPQ",
+    "hannah-clinpharm": "Clinical pharmacology, PK/PD, and dosing",
+    "anders-nonclinical": "Nonclinical toxicology and Module 4",
+    "claire-writer": "Narrative clarity and cross-section consistency",
+    "nadia-qa": "Data integrity and consistency audit",
+    "victor-redteam": "Adversarial agency challenge and Q&A",
+  }
+  return lenses[member.id] ?? member.focus
 }
 
 function priorTurnLines(priorTurns: readonly HuddleTranscriptEntry[] | undefined) {
@@ -41,9 +79,57 @@ export function buildHuddleTurnPrompt(input: BuildHuddleTurnPromptInput): string
   const topic = input.topic.trim() || "Team Huddle"
   const userMessage = input.userMessage.trim()
   const wrapUp = input.isWrapUp === true || input.specialist.id === "director"
+  const mode = input.mode ?? "strategy"
+  const mockAgency = isMockAgencyMode(mode)
   const lines: string[] = []
 
-  if (wrapUp) {
+  if (mockAgency && wrapUp) {
+    lines.push(
+      `You are ${input.specialist.name} (${input.specialist.id}) · ${input.specialist.title}, closing this ${mockAgencyMeetingName(mode)}.`,
+    )
+    lines.push(
+      "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
+    )
+    lines.push(`Agency focus: ${mockAgencyMeetingFocus(mode)}.`)
+    lines.push(`Meeting topic: ${topic}`)
+    if (userMessage) lines.push(`Current question from the user: ${userMessage}`)
+    lines.push(...priorTurnLines(input.priorTurns))
+    lines.push(
+      "Give a concise 3-sentence synthesis in plain spoken English, then present a Prioritized Agency Gap List ranked by severity from High to Medium to Low. No long tables and no preamble boilerplate.",
+    )
+    lines.push(
+      "List every concrete agency deficiency gap as single-line bullets in this exact format:",
+      HUDDLE_GAP_ITEM_FORMAT,
+    )
+    lines.push(
+      "Sort the gap bullets with High severity first, then Medium, then Low (High → Medium → Low). Deduplicate repeated gaps and tag each gap with the owning specialist ID and remediation action.",
+    )
+  } else if (mockAgency) {
+    const lens = mockAgencyDivisionLens(input.specialist)
+    lines.push(
+      `You are ${input.specialist.name} (${input.specialist.id}) · ${input.specialist.title}, serving on a ${mockAgencyMeetingName(mode)}.`,
+    )
+    lines.push(
+      "Inspect relevant workspace drafts and documents in read-only Plan mode if they are present. Challenge the current briefing package from your specific agency division lens: " +
+        lens +
+        ".",
+    )
+    lines.push(`Agency focus: ${mockAgencyMeetingFocus(mode)}.`)
+    lines.push(
+      "Deliver 1–2 sharp, concrete deficiency risks or agency questions in concise spoken English (3–5 sentences). Use no long tables and no preamble boilerplate. Build directly on prior panel members' points without repeating them.",
+    )
+    lines.push(
+      "You are in read-only Plan mode. Advise only: do not edit files, run commands, or claim to be a human signatory.",
+    )
+    lines.push(`Meeting topic: ${topic}`)
+    if (userMessage) lines.push(`Current question from the user: ${userMessage}`)
+    lines.push(...priorTurnLines(input.priorTurns))
+    lines.push(
+      "Finish with structured gap action items as single-line bullets in this exact format (Gap Title followed by the remediation action):",
+      HUDDLE_GAP_ITEM_FORMAT,
+    )
+    lines.push("Use High, Medium, or Low severity to rank agency impact.")
+  } else if (wrapUp) {
     lines.push(
       `You are ${input.specialist.name} (${input.specialist.id}) · ${input.specialist.title}, closing this live team huddle.`,
     )
@@ -104,6 +190,7 @@ export type RunHuddleRoundInput = {
   topic: string
   userMessage: string
   roster: readonly VirtualTeamId[]
+  mode?: HuddleMode
   priorTurns?: readonly HuddleTranscriptEntry[]
   includeWrapUp?: boolean
   audioEnabled?: boolean
@@ -183,6 +270,7 @@ export async function runHuddleRound(input: RunHuddleRoundInput): Promise<RunHud
         specialist: member,
         priorTurns: [...(input.priorTurns ?? []), ...addedEntries],
         isWrapUp,
+        mode: input.mode ?? "strategy",
       })
 
       let reply = ""
@@ -234,7 +322,10 @@ export async function runHuddleRound(input: RunHuddleRoundInput): Promise<RunHud
 
       const parsed = extractHuddleActionItems(text)
       if (parsed.length > 0) {
-        actionItems = mergeSpecialistActionItems(actionItems, parsed)
+        const merged = mergeSpecialistActionItems(actionItems, parsed)
+        actionItems = isMockAgencyMode(input.mode ?? "strategy")
+          ? sortSpecialistActionItemsByPriority(merged)
+          : merged
         input.onActionItems?.(actionItems)
       }
 

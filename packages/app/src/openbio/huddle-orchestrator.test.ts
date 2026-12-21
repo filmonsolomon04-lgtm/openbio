@@ -3,15 +3,20 @@ import {
   HUDDLE_DEFAULT_SPECIALISTS,
   HUDDLE_MAX_SPECIALISTS,
   HUDDLE_MIN_SPECIALISTS,
+  HUDDLE_MODES,
+  HUDDLE_MODE_PRESETS,
   createHuddleEntry,
   createHuddleState,
+  isMockAgencyMode,
   mergeSpecialistActionItems,
+  sortSpecialistActionItemsByPriority,
   validateHuddleRoster,
   type HuddleTileStatus,
   type HuddleTranscriptEntry,
 } from "./huddle-state"
 import {
   buildHuddleTurnPrompt,
+  HUDDLE_GAP_ITEM_FORMAT,
   runHuddleRound,
   type HuddleTurnExecution,
 } from "./huddle-orchestrator"
@@ -414,6 +419,211 @@ describe("huddle sequential round runner", () => {
     expect(failed.error).toBe("Plan session unavailable")
     expect(failed.cancelled).toBe(false)
     expect(failed.entries.map((entry) => entry.agentId)).toEqual(["sophie-reg"])
+  })
+})
+
+describe("huddle modes and mock agency meetings", () => {
+  test("defines all four modes with mock agency presets and forced Elena wrap-up", () => {
+    expect(HUDDLE_MODES).toEqual([
+      "strategy",
+      "mock-fda-pre-ind",
+      "mock-fda-type-c",
+      "mock-ema-sa",
+    ])
+    expect(isMockAgencyMode("strategy")).toBe(false)
+    expect(isMockAgencyMode("mock-fda-pre-ind")).toBe(true)
+    expect(isMockAgencyMode("mock-fda-type-c")).toBe(true)
+    expect(isMockAgencyMode("mock-ema-sa")).toBe(true)
+
+    for (const mode of ["mock-fda-pre-ind", "mock-fda-type-c", "mock-ema-sa"] as const) {
+      expect(HUDDLE_MODE_PRESETS[mode]).toEqual([
+        "sophie-reg",
+        "jenny-md",
+        "bob-biostats",
+        "marcus-cmc",
+      ])
+    }
+
+    const huddle = createHuddleState()
+    expect(huddle.state.mode).toBe("strategy")
+    expect(huddle.state.wrapUp).toBe(true)
+
+    huddle.setMode("mock-fda-pre-ind")
+    expect(huddle.state.mode).toBe("mock-fda-pre-ind")
+    expect(huddle.state.roster).toEqual(["sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc"])
+    expect(huddle.state.wrapUp).toBe(true)
+
+    // Mock agency mode forces wrap-up ON even if a caller tries to disable it.
+    huddle.setWrapUp(false)
+    expect(huddle.state.wrapUp).toBe(true)
+
+    // The user can still customize the panel to 2–4 specialists in Mock Agency mode.
+    huddle.toggleSpecialist("marcus-cmc")
+    expect(huddle.state.roster).toEqual(["sophie-reg", "jenny-md", "bob-biostats"])
+    huddle.toggleSpecialist("victor-redteam")
+    expect(huddle.state.roster).toEqual(["sophie-reg", "jenny-md", "bob-biostats", "victor-redteam"])
+    expect(huddle.state.wrapUp).toBe(true)
+
+    huddle.setMode("mock-ema-sa")
+    expect(huddle.state.mode).toBe("mock-ema-sa")
+    expect(huddle.state.roster).toEqual(["sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc"])
+    expect(huddle.state.wrapUp).toBe(true)
+
+    huddle.setMode("strategy")
+    expect(huddle.state.mode).toBe("strategy")
+    // Strategy mode allows turning wrap-up off again.
+    huddle.setWrapUp(false)
+    expect(huddle.state.wrapUp).toBe(false)
+  })
+
+  test("builds FDA/EMA division challenge prompts with read-only workspace review and gap format", () => {
+    const preIndSophie = buildHuddleTurnPrompt({
+      topic: "Phase 1/2 PIND Strategy Review",
+      userMessage: "Challenge our pre-IND package.",
+      specialist: sophie,
+      mode: "mock-fda-pre-ind",
+    })
+    expect(preIndSophie).toContain("Mock FDA Pre-IND Meeting Rehearsal")
+    expect(preIndSophie).toContain("Inspect relevant workspace drafts and documents")
+    expect(preIndSophie).toContain("Regulatory pathway and agency questions")
+    expect(preIndSophie).toContain("1–2 sharp, concrete deficiency risks or agency questions")
+    expect(preIndSophie).toContain("3–5 sentences")
+    expect(preIndSophie).toContain("read-only Plan mode")
+    expect(preIndSophie).toContain(HUDDLE_GAP_ITEM_FORMAT)
+    expect(preIndSophie).toContain("<Gap Title> — <Remediation action>")
+    expect(preIndSophie).toContain("FDA Pre-IND alignment and briefing package questions")
+
+    const typeCbob = buildHuddleTurnPrompt({
+      topic: "Type C endpoint alignment",
+      userMessage: "Pressure-test the endpoint and bridging plan.",
+      specialist: bob,
+      mode: "mock-fda-type-c",
+    })
+    expect(typeCbob).toContain("Mock FDA Type C Meeting Rehearsal")
+    expect(typeCbob).toContain("Biostatistics power and estimands")
+    expect(typeCbob).toContain("FDA Type C alignment, endpoint, and bridging questions")
+
+    const emaMarcus = buildHuddleTurnPrompt({
+      topic: "EU Module 3 readiness",
+      userMessage: "Where would EMA challenge Module 3?",
+      specialist: getVirtualTeamMember("marcus-cmc")!,
+      mode: "mock-ema-sa",
+    })
+    expect(emaMarcus).toContain("Mock EMA Scientific Advice Rehearsal")
+    expect(emaMarcus).toContain("CMC Module 3 and OPQ")
+    expect(emaMarcus).toContain("EMA SAWP / CHMP scientific advice and EU alignment")
+
+    const jennyLens = buildHuddleTurnPrompt({
+      topic: "Clinical endpoints",
+      userMessage: "Challenge the clinical package.",
+      specialist: jenny,
+      mode: "mock-fda-pre-ind",
+    })
+    expect(jennyLens).toContain("Clinical endpoints and safety")
+  })
+
+  test("builds Elena's prioritized agency gap list wrap-up prompt for each mock agency mode", () => {
+    const prior = [
+      createHuddleEntry({
+        id: "sophie-gap",
+        role: "specialist",
+        agentId: "sophie-reg",
+        speakerName: "Sophie",
+        text: "The briefing package has a gap in the pre-IND CMC summary.",
+        timestamp: 1,
+      }),
+    ]
+    for (const mode of ["mock-fda-pre-ind", "mock-fda-type-c", "mock-ema-sa"] as const) {
+      const prompt = buildHuddleTurnPrompt({
+        topic: "Agency rehearsal",
+        userMessage: "Summarize the panel gaps.",
+        specialist: elena,
+        priorTurns: prior,
+        isWrapUp: true,
+        mode,
+      })
+      expect(prompt).toContain("3-sentence synthesis")
+      expect(prompt).toContain("Prioritized Agency Gap List")
+      expect(prompt).toContain("High → Medium → Low")
+      expect(prompt).toContain(HUDDLE_GAP_ITEM_FORMAT)
+      expect(prompt).toContain("Sophie (sophie-reg): The briefing package has a gap")
+      expect(prompt).toContain("read-only Plan mode")
+    }
+  })
+
+  test("sorts mock agency severity-tagged gaps and passes mock prompts through sequential rounds", () => {
+    const prompts: Array<{ agentId: string; prompt: string }> = []
+    const replies: Record<string, string> = {
+      "sophie-reg":
+        "The briefing lacks a clear regulatory question list.\n- **[sophie-reg | Medium]** Sharpen agency questions — Add prioritized FDA questions to the briefing.",
+      "jenny-md":
+        "The clinical safety narrative has a concrete gap.\n- **[jenny-md | High]** Close safety gap — Add the exposure-safety reconciliation table.",
+      "bob-biostats":
+        "The endpoint estimand needs pre-specification.\n- **[bob-biostats | High]** Define estimand — Pre-specify the intercurrent-event strategy.",
+      "marcus-cmc":
+        "Module 3 release specifications need a justification.\n- **[marcus-cmc | Low]** Document release specs — Add specification rationale to Module 3.",
+      director:
+        "The panel found three priority gaps. The safety and estimand gaps are most urgent. Remediation should happen before the agency meeting.\n- **[jenny-md | High]** Close safety gap — Add the exposure-safety reconciliation table.\n- **[marcus-cmc | Low]** Document release specs — Add specification rationale to Module 3.",
+    }
+
+    const result = runHuddleRound({
+      topic: "Mock FDA Pre-IND",
+      userMessage: "Run the agency challenge.",
+      roster: ["sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc"],
+      mode: "mock-fda-pre-ind",
+      includeWrapUp: true,
+      executeTurn: async (turn) => {
+        prompts.push({ agentId: turn.specialist.id, prompt: turn.prompt })
+        return replies[turn.specialist.id]!
+      },
+      onActionItems: () => {},
+    })
+
+    return result.then((resolved) => {
+      expect(resolved.error).toBeUndefined()
+      expect(prompts.map((item) => item.agentId)).toEqual([
+        "sophie-reg",
+        "jenny-md",
+        "bob-biostats",
+        "marcus-cmc",
+        "director",
+      ])
+      expect(prompts[0]!.prompt).toContain("Mock FDA Pre-IND Meeting Rehearsal")
+      expect(prompts[1]!.prompt).toContain("Clinical endpoints and safety")
+      expect(prompts[2]!.prompt).toContain("Biostatistics power and estimands")
+      expect(prompts[3]!.prompt).toContain("CMC Module 3 and OPQ")
+      expect(prompts[4]!.prompt).toContain("Prioritized Agency Gap List")
+
+      expect(resolved.actionItems.map((item) => item.priority)).toEqual([
+        "High",
+        "High",
+        "Medium",
+        "Low",
+      ])
+      expect(resolved.actionItems.map((item) => item.title)).toEqual([
+        "Close safety gap",
+        "Define estimand",
+        "Sharpen agency questions",
+        "Document release specs",
+      ])
+    })
+  })
+
+  test("sortSpecialistActionItemsByPriority preserves relative order inside each priority", () => {
+    const items = parseSpecialistActionItems(
+      [
+        "- **[sophie-reg | Low]** Low one — Detail",
+        "- **[bob-biostats | High]** High one — Detail",
+        "- **[jenny-md | Medium]** Medium one — Detail",
+        "- **[marcus-cmc | High]** High two — Detail",
+      ].join("\n"),
+    )
+    expect(sortSpecialistActionItemsByPriority(items).map((item) => item.title)).toEqual([
+      "High one",
+      "High two",
+      "Medium one",
+      "Low one",
+    ])
   })
 })
 
