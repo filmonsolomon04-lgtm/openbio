@@ -20,6 +20,11 @@ export function VirtualTeamHome() {
       (member) => member.group !== "director" && selection.selected().includes(member.id),
     ).map((member) => member.id),
   )
+  const consultLabel = createMemo(() => {
+    const ids = selectedIds()
+    if (ids.length === 1) return `Consult ${getVirtualTeamMember(ids[0]!)?.name ?? "Specialist"}`
+    return `Consult Selected (${ids.length})`
+  })
 
   const activate = (consult: Parameters<typeof requestVirtualTeamConsult>[0]) => {
     void requestVirtualTeamConsult(consult)
@@ -65,7 +70,7 @@ export function VirtualTeamHome() {
         </For>
       </div>
 
-      <Show when={selectedIds().length >= 2}>
+      <Show when={selectedIds().length >= 1}>
         <div data-component="openbio-home-multiselect" class="openbio-home-multiselect">
           <span class="openbio-home-multiselect-count">{selectedIds().length} selected</span>
           <button
@@ -74,7 +79,7 @@ export function VirtualTeamHome() {
             class="openbio-team-primary-action"
             onClick={() => activate({ kind: "specialists", ids: selectedIds() })}
           >
-            Consult Selected ({selectedIds().length})
+            {consultLabel()}
           </button>
           <button
             type="button"

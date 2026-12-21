@@ -219,6 +219,19 @@ test.describe("OpenBio Virtual Team home and searchable History", () => {
     await expect(chip).toContainText("Consulting: Bob · Biostatistician (via Elena) · read-only")
     await expect(composer.locator('[data-component="prompt-input"][contenteditable="true"]')).toBeFocused()
 
+    // Checking 1 specialist immediately shows the inline action bar and consults that specialist.
+    await teamHome.getByLabel("Select Jenny, MD for combined review").check()
+    await expect(teamHome.locator("[data-component='openbio-home-multiselect']")).toContainText("1 selected")
+    await expect(teamHome.locator('[data-action="openbio-home-consult-selected"]')).toHaveText(
+      "Consult Jenny, MD",
+    )
+    await expect(teamHome.locator('[data-action="openbio-home-clear-selected"]')).toBeVisible()
+    await teamHome.locator('[data-action="openbio-home-consult-selected"]').click()
+    await expect(planMode).toHaveAttribute("aria-pressed", "true")
+    await expect(chip).toContainText("Consulting: Jenny, MD")
+    await expect(teamHome.locator("[data-component='openbio-home-multiselect']")).toHaveCount(0)
+    await expect(teamHome.getByLabel("Select Jenny, MD for combined review")).not.toBeChecked()
+
     // Multi-select on the centerpiece is synced with the right-side Team drawer.
     await teamHome.getByLabel("Select Sophie for combined review").check()
     await teamHome.getByLabel("Select Marcus for combined review").check()

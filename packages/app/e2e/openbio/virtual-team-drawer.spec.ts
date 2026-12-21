@@ -283,12 +283,27 @@ test.describe("OpenBio Virtual Team drawer and consult routing", () => {
       expect(promptText(singleBody)).toContain("Review the statistical analysis plan")
       expect(created.some((item) => item.sessionID === planSessionID && item.body.agent === "plan")).toBe(true)
 
+      // Checking 1 specialist in the drawer shows the single-consult action and routes that specialist.
+      await teamToggle.click()
+      await expect(drawer).toBeVisible()
+      await drawer.getByLabel("Select Jenny, MD for combined review").check()
+      await expect(drawer.locator("[data-component='openbio-team-multiselect']")).toContainText("1 selected")
+      await expect(drawer.locator('[data-action="openbio-consult-selected"]')).toHaveText("Consult Jenny, MD")
+      await expect(drawer.getByRole("button", { name: "Clear" })).toBeVisible()
+      await drawer.locator('[data-action="openbio-consult-selected"]').click()
+      await expect(drawer).toBeHidden()
+      await expect(chip.locator('[data-slot="openbio-consult-label"]')).toHaveText(
+        "Consulting: Jenny, MD · Clinical & Medical Reviewer (via Elena) · read-only",
+      )
+      await expect(chip.locator("[data-openbio-avatar='jenny-md']")).toBeVisible()
+
       // Multi-select consult: Sophie, Jenny MD, and Bob convene via Elena.
       await teamToggle.click()
       await expect(drawer).toBeVisible()
       await expect(drawer.locator("[data-component='openbio-team-multiselect']")).toHaveCount(0)
       await drawer.getByLabel("Select Sophie for combined review").check()
-      await expect(drawer.locator("[data-component='openbio-team-multiselect']")).toHaveCount(0)
+      await expect(drawer.locator("[data-component='openbio-team-multiselect']")).toBeVisible()
+      await expect(drawer.locator('[data-action="openbio-consult-selected"]')).toHaveText("Consult Sophie")
       await drawer.getByLabel("Select Jenny, MD for combined review").check()
       await expect(drawer.locator('[data-action="openbio-consult-selected"]')).toHaveText(
         "Consult Selected (2)",

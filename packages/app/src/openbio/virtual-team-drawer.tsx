@@ -71,6 +71,11 @@ export function OpenBioTeamDrawer() {
       (member) => member.id,
     ),
   )
+  const consultLabel = createMemo(() => {
+    const ids = selectedIds()
+    if (ids.length === 1) return `Consult ${getVirtualTeamMember(ids[0]!)?.name ?? "Specialist"}`
+    return `Consult Selected (${ids.length})`
+  })
 
   const close = () => {
     drawer.close()
@@ -210,15 +215,16 @@ export function OpenBioTeamDrawer() {
             </section>
           </div>
 
-          <Show when={selectedIds().length >= 2}>
+          <Show when={selectedIds().length >= 1}>
             <footer class="openbio-team-drawer-footer" data-component="openbio-team-multiselect">
+              <span class="openbio-home-multiselect-count">{selectedIds().length} selected</span>
               <button
                 type="button"
                 data-action="openbio-consult-selected"
                 class="openbio-team-primary-action"
                 onClick={() => choose({ kind: "specialists", ids: selectedIds() })}
               >
-                Consult Selected ({selectedIds().length})
+                {consultLabel()}
               </button>
               <button
                 type="button"
