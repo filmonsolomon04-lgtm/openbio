@@ -20,6 +20,10 @@ import { isPlanFamilyAgent } from "./virtual-team"
 
 export type OpenBioMode = "agent" | "plan" | "chat"
 
+export type OpenBioSelectOptions = {
+  autoSubmit?: boolean
+}
+
 export type SessionPair = {
   agent?: string
   plan?: string
@@ -31,7 +35,7 @@ export type OpenBioPairController = {
   pair: Accessor<SessionPair>
   isDraft: Accessor<boolean>
   projectID: Accessor<string | undefined>
-  select: (mode: OpenBioMode, prefill?: string) => Promise<void>
+  select: (mode: OpenBioMode, prefill?: string, options?: OpenBioSelectOptions) => Promise<void>
   newChat: () => Promise<void>
   newPlan: () => Promise<void>
 }
@@ -307,12 +311,12 @@ export function useOpenBioPair(): OpenBioPairController {
     navigate(sessionHref(server.key, sessionID))
   }
 
-  const select = async (next: OpenBioMode, prefill?: string) => {
+  const select = async (next: OpenBioMode, prefill?: string, options?: OpenBioSelectOptions) => {
     if (next === mode()) {
       if (!prefill) return
       const current = currentPair()
       const id = next === "chat" ? current.chat : next === "plan" ? current.plan : current.agent
-      if (id) queuePromptPrefill(id, prefill)
+      if (id) queuePromptPrefill(id, prefill, options)
       return
     }
 
@@ -331,7 +335,7 @@ export function useOpenBioPair(): OpenBioPairController {
     if (existing) {
       const status = await verify(existing)
       if (status === "present") {
-        if (prefill) queuePromptPrefill(existing, prefill)
+        if (prefill) queuePromptPrefill(existing, prefill, options)
         open(existing)
         return
       }
@@ -340,7 +344,7 @@ export function useOpenBioPair(): OpenBioPairController {
     // A brand new session for this mode, linked to the other halves of this session's pair.
     const created = await create(next)
     if (!created) return
-    if (prefill) queuePromptPrefill(created.id, prefill)
+    if (prefill) queuePromptPrefill(created.id, prefill, options)
     linkPair(projectID, {
       agent: current.agent,
       plan: current.plan,
@@ -350,7 +354,7 @@ export function useOpenBioPair(): OpenBioPairController {
     open(created.id)
   }
 
-  const newPartner = async (mode: "plan" | "chat", prefill?: string) => {
+  const newPartner = async (mode: "plan" | "chat", prefill?: string, options?: OpenBioSelectOptions) => {
     if (isDraft()) {
       setDraftMode(mode)
       return
@@ -360,7 +364,7 @@ export function useOpenBioPair(): OpenBioPairController {
     const current = currentPair()
     const created = await create(mode)
     if (!created) return
-    if (prefill) queuePromptPrefill(created.id, prefill)
+    if (prefill) queuePromptPrefill(created.id, prefill, options)
     linkPair(projectID, {
       agent: current.agent,
       plan: current.plan,

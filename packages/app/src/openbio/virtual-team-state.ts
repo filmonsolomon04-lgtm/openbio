@@ -117,7 +117,14 @@ export function consumePromptFocus() {
   return true
 }
 
-type ConsultActivator = (consult: VirtualTeamConsult) => void | Promise<void>
+type ConsultActivator = (
+  consult: VirtualTeamConsult,
+  options?: RequestVirtualTeamConsultOptions,
+) => void | Promise<void>
+
+export type RequestVirtualTeamConsultOptions = {
+  prefill?: string
+}
 
 let activator: ConsultActivator | undefined
 
@@ -128,11 +135,32 @@ export function registerConsultActivator(next: ConsultActivator) {
   }
 }
 
-export async function requestVirtualTeamConsult(consult: VirtualTeamConsult) {
+export async function requestVirtualTeamConsult(
+  consult: VirtualTeamConsult,
+  options?: RequestVirtualTeamConsultOptions,
+) {
   const normalized = normalizeConsult(consult)
   if (!normalized) return
   setTeamSelection([])
   writeConsult(activeScope(), normalized)
   setDrawerOpen(false)
-  if (activator) await activator(normalized)
+  if (activator) await activator(normalized, options)
+}
+
+type MeetingRecordingSender = (prompt: string) => void | Promise<void>
+
+let meetingRecordingSender: MeetingRecordingSender | undefined
+
+export function registerMeetingRecordingSender(next: MeetingRecordingSender) {
+  meetingRecordingSender = next
+  return () => {
+    if (meetingRecordingSender === next) meetingRecordingSender = undefined
+  }
+}
+
+export async function sendMeetingRecordingPrompt(prompt: string) {
+  if (!meetingRecordingSender) {
+    throw new Error("No active OpenBio prompt composer is available.")
+  }
+  await meetingRecordingSender(prompt)
 }

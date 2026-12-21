@@ -29,13 +29,16 @@ import { useOpenBioPair, type OpenBioPairController } from "@/openbio/pair"
 import { applyPromptPrefill, promptPrefillRevision } from "@/openbio/handoff"
 import { buildConsultRoutingPreamble } from "@/openbio/virtual-team"
 import {
+  clearConsult,
   consumePromptFocus,
   readConsult,
   registerConsultActivator,
+  registerMeetingRecordingSender,
   requestPromptFocus,
 } from "@/openbio/virtual-team-state"
 import { OpenBioConsultChip } from "@/openbio/virtual-team-drawer"
 import { VoiceBriefButton } from "@/openbio/voice-brief-button"
+import { MEETING_RECORDING_MARKER } from "@/openbio/meeting-minutes"
 import { showToast } from "@/utils/toast"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@opencode-ai/session-ui/v2/prompt-input"
 import {
@@ -132,13 +135,6 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
   const prompt = props.state ?? usePrompt()
   const openbio = useOpenBioPair()
   let editor: HTMLDivElement | undefined
-
-  onCleanup(
-    registerConsultActivator(async () => {
-      if (openbio.mode() !== "plan") await openbio.select("plan")
-      window.setTimeout(() => requestPromptFocus(), 60)
-    }),
-  )
 
   const interaction = createPromptInputV2State()
   const mode = () => interaction[0].mode
@@ -274,6 +270,9 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
     onSubmit: props.onSubmit,
     model: props.controls.model.selection,
     prepare: ({ prompt: current, text, agent }) => {
+      if (text.trimStart().startsWith(MEETING_RECORDING_MARKER)) {
+        return { prompt: current, text, agent: "director" }
+      }
       if (openbio.mode() !== "plan" || mode() === "shell") return { prompt: current, text, agent }
       if (text.trimStart().startsWith("/")) return { prompt: current, text, agent }
       const consult = readConsult(openbio.projectID())
@@ -480,6 +479,55 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
   Object.defineProperty(controller, "model", { get: () => props.controls.model })
   Object.defineProperty(controller, "openbio", { get: () => openbio })
 
+  const applyHere = (text: string, cursor: number) => {
+    prompt.set([{ type: "text", content: text, start: 0, end: text.length }], cursor)
+    controller.restoreFocus(cursor)
+  }
+
+  onCleanup(
+    registerConsultActivator(async (_consult, options) => {
+      const prefill = options?.prefill?.trim()
+      if (openbio.mode() !== "plan") {
+        if (openbio.isDraft()) {
+          await openbio.select("plan")
+          if (prefill) applyHere(prefill, prefill.length)
+        } else {
+          await openbio.select("plan", prefill)
+          window.setTimeout(() => requestPromptFocus(), 60)
+          return
+        }
+      } else if (prefill) {
+        applyHere(prefill, prefill.length)
+      }
+      window.setTimeout(() => requestPromptFocus(), 60)
+    }),
+  )
+
+  onCleanup(
+    registerMeetingRecordingSender(async (text) => {
+      const value = text.trim()
+      if (!value) return
+      const projectID = openbio.projectID()
+      if (projectID) clearConsult(projectID)
+      const applyAndSubmit = () => {
+        applyHere(value, value.length)
+        queueMicrotask(() => {
+          void submission.handleSubmit(new Event("submit"))
+        })
+      }
+      if (openbio.isDraft()) {
+        if (openbio.mode() !== "plan") await openbio.select("plan")
+        applyAndSubmit()
+        return
+      }
+      if (openbio.mode() === "plan") {
+        applyAndSubmit()
+        return
+      }
+      await openbio.select("plan", value, { autoSubmit: true })
+    }),
+  )
+
   createEffect(() => {
     promptPrefillRevision()
     const sessionID = props.controls.session.id
@@ -490,6 +538,11 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
         ready,
         set: (value, cursor) => prompt.set(value, cursor),
         focus: (cursor) => controller.restoreFocus(cursor),
+        submit: () => {
+          queueMicrotask(() => {
+            void submission.handleSubmit(new Event("submit"))
+          })
+        },
       })
     })
   })

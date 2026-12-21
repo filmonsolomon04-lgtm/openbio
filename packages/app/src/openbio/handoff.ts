@@ -122,12 +122,17 @@ export async function collectAgentSummary(input: {
   }
 }
 
-const pending = new Map<string, string>()
+type PendingPromptPrefill = {
+  text: string
+  autoSubmit: boolean
+}
+
+const pending = new Map<string, PendingPromptPrefill>()
 const [prefillRevision, setPrefillRevision] = createSignal(0)
 
-export function queuePromptPrefill(sessionID: string, prompt: string) {
+export function queuePromptPrefill(sessionID: string, prompt: string, options?: { autoSubmit?: boolean }) {
   if (!sessionID || !prompt.trim()) return
-  pending.set(sessionID, prompt)
+  pending.set(sessionID, { text: prompt, autoSubmit: options?.autoSubmit === true })
   setPrefillRevision((value) => value + 1)
 }
 
@@ -148,11 +153,14 @@ export function applyPromptPrefill(input: {
   ready: boolean
   set: (prompt: Prompt, cursor?: number) => void
   focus: (cursor: number) => void
+  submit?: () => void
 }) {
   if (!input.sessionID || !input.ready) return false
-  const text = takePromptPrefill(input.sessionID)
-  if (text === undefined) return false
+  const pendingPrompt = takePromptPrefill(input.sessionID)
+  if (pendingPrompt === undefined) return false
+  const text = pendingPrompt.text
   input.set([{ type: "text", content: text, start: 0, end: text.length }], text.length)
   input.focus(text.length)
+  if (pendingPrompt.autoSubmit) input.submit?.()
   return true
 }

@@ -72,6 +72,12 @@ import {
   resolveHandoffMode,
   type HandoffLabels,
 } from "@/openbio/handoff"
+import { MeetingActionItems } from "@/openbio/meeting-action-items"
+import {
+  parseMeetingRecordingMessage,
+  parseSpecialistActionItems,
+} from "@/openbio/meeting-minutes"
+import { MeetingRecordingUserBubble } from "@/openbio/meeting-recording-bubble"
 import {
   getVirtualTeamMember,
   isVirtualTeamAgent,
@@ -1094,6 +1100,34 @@ export function MessageTimeline(props: {
     )
   }
 
+  const renderMeetingActionItems = (row: Accessor<TimelineRowMap["AssistantPart"]>) => {
+    const groups = createMemo(() => {
+      const current = row()
+      const group = current.group
+      const messageIDs =
+        group.type === "part"
+          ? [group.ref.messageID]
+          : [...new Set(group.refs.map((ref) => ref.messageID))]
+      const key = `assistant-part:${current.userMessageID}:${group.key}`
+      const result: Array<{ messageID: string; items: ReturnType<typeof parseSpecialistActionItems> }> = []
+      for (const id of messageIDs) {
+        if (assistantLastRowKey().get(id) !== key) continue
+        const message = messageByID().get(id)
+        if (!message || message.role !== "assistant" || message.agent !== "director") continue
+        const items = parseSpecialistActionItems(cleanAssistantText(getMsgParts(id)))
+        if (items.length > 0) result.push({ messageID: id, items })
+      }
+      return result
+    })
+    return (
+      <Show when={groups().length > 0}>
+        <For each={groups()}>
+          {(entry) => <MeetingActionItems items={entry.items} messageID={entry.messageID} />}
+        </For>
+      </Show>
+    )
+  }
+
   const renderAssistantPartGroup = (row: Accessor<TimelineRowMap["AssistantPart"]>, onSizeChange?: () => void) => {
     if (row().group.type === "context") {
       const parts = createMemo(() => {
@@ -1120,6 +1154,7 @@ export function MessageTimeline(props: {
             onSizeChange={onSizeChange}
           />
           {renderAssistantHandoff(row)}
+          {renderMeetingActionItems(row)}
         </>
       )
     }
@@ -1207,6 +1242,7 @@ export function MessageTimeline(props: {
           )}
         </Show>
         {renderAssistantHandoff(row)}
+        {renderMeetingActionItems(row)}
       </>
     )
   }
@@ -1321,6 +1357,14 @@ export function MessageTimeline(props: {
           if (!parsed) return
           return { ...parsed, textPartID: textPart.id }
         })
+        const parsedMeeting = createMemo(() => {
+          const textPart = rawParts().find((part) => part.type === "text" && !part.synthetic)
+          if (!textPart || textPart.type !== "text") return
+          const source = parsedConsult()?.body ?? textPart.text
+          const parsed = parseMeetingRecordingMessage(source)
+          if (!parsed) return
+          return { ...parsed, textPartID: textPart.id }
+        })
         const displayParts = createMemo(() => {
           const parsed = parsedConsult()
           if (!parsed) return rawParts()
@@ -1345,13 +1389,22 @@ export function MessageTimeline(props: {
                     <Show when={parsedConsult()}>
                       {(parsed) => <VirtualTeamConsultRecipientBadge consult={parsed().consult} />}
                     </Show>
-                    <Message
-                      message={message()}
-                      parts={displayParts()}
-                      actions={props.actions}
-                      useV2Actions={settings.general.newLayoutDesigns()}
-                      comments={messageComments()}
-                    />
+                    <Show
+                      when={parsedMeeting()}
+                      fallback={
+                        <Message
+                          message={message()}
+                          parts={displayParts()}
+                          actions={props.actions}
+                          useV2Actions={settings.general.newLayoutDesigns()}
+                          comments={messageComments()}
+                        />
+                      }
+                    >
+                      {(meeting) => (
+                        <MeetingRecordingUserBubble parsed={meeting()} partID={meeting().textPartID} />
+                      )}
+                    </Show>
                   </div>
                 </div>
               )}

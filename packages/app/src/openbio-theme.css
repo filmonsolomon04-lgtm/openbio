@@ -2543,3 +2543,562 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
     box-shadow: 0 0 0 4px rgba(220, 38, 38, 0);
   }
 }
+
+/* VT2.4: Upload Meeting Recording modal, clean recording bubbles, and extracted action items. */
+.openbio-team-secondary-action {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #cbd2da;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 0 12px;
+  color: #1b3440;
+  font-family: var(--openbio-sans);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.openbio-team-secondary-action:hover,
+.openbio-team-secondary-action:focus-visible {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  color: #09151c;
+  outline: none;
+}
+
+.openbio-home-lead-actions {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: stretch;
+  gap: 7px;
+  min-width: 178px;
+}
+
+.openbio-home-lead-actions .openbio-home-brief {
+  width: 100% !important;
+}
+
+.openbio-drawer-upload-meeting {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.openbio-meeting-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(9, 21, 28, 0.52);
+  backdrop-filter: blur(2px);
+}
+
+.openbio-meeting-modal {
+  display: flex;
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(88vh, 820px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #dce3e7;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #09151c;
+  box-shadow: 0 24px 60px -20px rgba(9, 21, 28, 0.42);
+  font-family: var(--openbio-sans);
+}
+
+.openbio-meeting-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #e2e5e9;
+  padding: 18px 20px 14px;
+}
+
+.openbio-meeting-modal-header h2 {
+  margin: 0;
+  font-family: var(--openbio-serif);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.018em;
+  color: #09151c;
+}
+
+.openbio-meeting-privacy {
+  margin: 6px 0 0;
+  border: 1px solid rgba(21, 128, 61, 0.18);
+  border-radius: 9999px;
+  background: #f0fdf4;
+  padding: 3px 9px;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.openbio-meeting-close {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #dce3e7;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #444c54;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.openbio-meeting-close:hover,
+.openbio-meeting-close:focus-visible {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  color: #09151c;
+  outline: none;
+}
+
+.openbio-meeting-modal-body {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  padding: 16px 20px;
+}
+
+.openbio-meeting-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.openbio-meeting-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #1b3440;
+}
+
+.openbio-meeting-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 15px;
+  color: #7e8790;
+}
+
+.openbio-meeting-file-input {
+  width: 100%;
+  border: 1px dashed #cbd2da;
+  border-radius: 8px;
+  background: #f8f9fb;
+  padding: 8px;
+  color: #09151c;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.openbio-meeting-input,
+.openbio-meeting-textarea {
+  width: 100%;
+  border: 1px solid #cbd2da;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 8px 10px;
+  color: #09151c;
+  font-family: var(--openbio-sans);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.openbio-meeting-textarea {
+  min-height: 150px;
+  resize: vertical;
+}
+
+.openbio-meeting-input:focus,
+.openbio-meeting-textarea:focus {
+  border-color: #c9a75a;
+  box-shadow: 0 0 0 3px rgba(201, 167, 90, 0.16);
+  outline: none;
+}
+
+.openbio-meeting-file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #e2e5e9;
+  border-radius: 8px;
+  background: #f8f9fb;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.openbio-meeting-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: #09151c;
+}
+
+.openbio-meeting-file-size {
+  color: #7e8790;
+}
+
+.openbio-meeting-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.openbio-meeting-primary-btn,
+.openbio-meeting-secondary-btn {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  padding: 0 14px;
+  font-family: var(--openbio-sans);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.openbio-meeting-primary-btn {
+  border: 1px solid #1b3440;
+  background: #1b3440;
+  color: #ffffff;
+}
+
+.openbio-meeting-primary-btn:hover:not(:disabled),
+.openbio-meeting-primary-btn:focus-visible {
+  background: #122c38;
+  outline: none;
+}
+
+.openbio-meeting-secondary-btn {
+  border: 1px solid #cbd2da;
+  background: #ffffff;
+  color: #1b3440;
+}
+
+.openbio-meeting-secondary-btn:hover:not(:disabled),
+.openbio-meeting-secondary-btn:focus-visible {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  outline: none;
+}
+
+.openbio-meeting-primary-btn:disabled,
+.openbio-meeting-secondary-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.openbio-meeting-transcribing {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #1b3440;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.openbio-meeting-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.openbio-meeting-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #dce3e7;
+  border-radius: 9999px;
+  background: #f8f9fb;
+  padding: 2px 8px;
+  color: #33414a;
+  font-family: var(--openbio-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+}
+
+.openbio-meeting-error {
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  padding: 8px 10px;
+  color: #b91c1c;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.openbio-meeting-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.openbio-meeting-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #1b3440;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.openbio-meeting-checkbox input {
+  accent-color: #1b3440;
+}
+
+.openbio-meeting-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid #e2e5e9;
+  padding: 12px 20px;
+  background: #f8f9fb;
+}
+
+.openbio-meeting-recording-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.openbio-meeting-recording-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(27, 52, 64, 0.22);
+  border-radius: 9999px;
+  background: #eef3f5;
+  padding: 4px 10px;
+  color: #1b3440;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.openbio-meeting-recording-preview {
+  width: min(560px, 100%);
+  border: 1px solid #e2e5e9;
+  border-radius: 10px;
+  background: #f8f9fb;
+  padding: 6px 10px;
+  color: #33414a;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.openbio-meeting-recording-preview summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #1b3440;
+}
+
+.openbio-meeting-recording-preview pre {
+  max-height: 220px;
+  margin: 8px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--openbio-sans);
+  font-size: 11.5px;
+}
+
+.openbio-meeting-action-items {
+  margin: 10px 0 4px;
+  border: 1px solid #c9a75a;
+  border-radius: 12px;
+  background: #faf6ec;
+  padding: 12px;
+}
+
+.openbio-meeting-action-items-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.openbio-meeting-action-items-title {
+  font-family: var(--openbio-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #09151c;
+}
+
+.openbio-meeting-action-items-count {
+  display: inline-flex;
+  min-width: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: #1b3440;
+  padding: 2px 7px;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+}
+
+.openbio-meeting-action-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.openbio-action-item {
+  border: 1px solid #e2e5e9;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 10px;
+}
+
+.openbio-action-item-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.openbio-action-item-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.openbio-action-item-name {
+  font-family: var(--openbio-serif);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #09151c;
+}
+
+.openbio-action-item-role {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  color: #1b3440;
+}
+
+.openbio-action-priority {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.openbio-action-priority[data-priority="High"] {
+  border: 1px solid rgba(185, 28, 28, 0.2);
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.openbio-action-priority[data-priority="Medium"] {
+  border: 1px solid rgba(138, 106, 31, 0.22);
+  background: #faf6ec;
+  color: #8a6a1f;
+}
+
+.openbio-action-priority[data-priority="Low"] {
+  border: 1px solid rgba(27, 52, 64, 0.18);
+  background: #eef3f5;
+  color: #1b3440;
+}
+
+.openbio-action-item-title {
+  margin-top: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #09151c;
+}
+
+.openbio-action-item-detail {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #444c54;
+}
+
+.openbio-action-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.openbio-action-btn {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #cbd2da;
+  border-radius: 7px;
+  background: #ffffff;
+  padding: 0 10px;
+  color: #1b3440;
+  font-family: var(--openbio-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.openbio-action-btn:hover,
+.openbio-action-btn:focus-visible {
+  border-color: #c9a75a;
+  background: #faf6ec;
+  outline: none;
+}
+
+.openbio-action-btn-primary {
+  border-color: #1b3440;
+  background: #1b3440;
+  color: #ffffff;
+}
+
+.openbio-action-btn-primary:hover,
+.openbio-action-btn-primary:focus-visible {
+  background: #122c38;
+  color: #ffffff;
+}

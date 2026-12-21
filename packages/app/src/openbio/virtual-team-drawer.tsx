@@ -1,5 +1,7 @@
 import { createMemo, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
+import { useLanguage } from "@/context/language"
+import { MeetingRecordingModal, openMeetingRecordingModal } from "./meeting-recording-modal"
 import type { OpenBioPairController } from "./pair"
 import {
   activeConsult,
@@ -59,6 +61,7 @@ export function OpenBioTeamToggle() {
 }
 
 export function OpenBioTeamDrawer() {
+  const language = useLanguage()
   const drawer = useTeamDrawer()
   const selection = useTeamSelection()
   const director = getVirtualTeamMember("director")!
@@ -97,8 +100,9 @@ export function OpenBioTeamDrawer() {
   })
 
   return (
-    <Portal>
-      <Show when={drawer.open()}>
+    <>
+      <Portal>
+        <Show when={drawer.open()}>
         <aside
           id="openbio-team-drawer"
           data-openbio-team-drawer
@@ -142,6 +146,14 @@ export function OpenBioTeamDrawer() {
                   onClick={() => choose({ kind: "director" })}
                 >
                   Brief Elena
+                </button>
+                <button
+                  type="button"
+                  data-testid="openbio-drawer-upload-meeting-btn"
+                  class="openbio-team-secondary-action openbio-drawer-upload-meeting"
+                  onClick={() => openMeetingRecordingModal()}
+                >
+                  {language.t("openbio.meeting.uploadButton")}
                 </button>
               </div>
             </section>
@@ -238,7 +250,9 @@ export function OpenBioTeamDrawer() {
           </Show>
         </aside>
       </Show>
-    </Portal>
+      </Portal>
+      <MeetingRecordingModal />
+    </>
   )
 }
 

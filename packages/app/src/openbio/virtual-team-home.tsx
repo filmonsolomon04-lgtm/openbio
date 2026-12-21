@@ -1,5 +1,7 @@
 import { createMemo, For, Show } from "solid-js"
+import { useLanguage } from "@/context/language"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
+import { openMeetingRecordingModal } from "./meeting-recording-modal"
 import { requestVirtualTeamConsult, useTeamSelection } from "./virtual-team-state"
 import {
   getVirtualTeamMember,
@@ -13,6 +15,7 @@ const HOME_SPECIALISTS = VIRTUAL_TEAM_MEMBERS.filter(
 )
 
 export function VirtualTeamHome() {
+  const language = useLanguage()
   const selection = useTeamSelection()
   const director = getVirtualTeamMember("director")!
   const selectedIds = createMemo(() =>
@@ -47,14 +50,24 @@ export function VirtualTeamHome() {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          data-action="openbio-home-brief-elena"
-          class="openbio-team-primary-action openbio-home-brief"
-          onClick={() => activate({ kind: "director" })}
-        >
-          Brief Elena
-        </button>
+        <div class="openbio-home-lead-actions">
+          <button
+            type="button"
+            data-testid="openbio-upload-meeting-btn"
+            class="openbio-team-secondary-action openbio-home-upload-meeting"
+            onClick={() => openMeetingRecordingModal()}
+          >
+            {language.t("openbio.meeting.uploadButton")}
+          </button>
+          <button
+            type="button"
+            data-action="openbio-home-brief-elena"
+            class="openbio-team-primary-action openbio-home-brief"
+            onClick={() => activate({ kind: "director" })}
+          >
+            Brief Elena
+          </button>
+        </div>
       </div>
 
       <div data-component="openbio-home-team-grid" class="openbio-home-team-grid">
