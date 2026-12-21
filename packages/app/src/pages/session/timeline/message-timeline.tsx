@@ -1161,11 +1161,22 @@ export function MessageTimeline(props: {
       if (!item || item.type !== "tool") return
       return virtualTeamTaskMember(item)
     })
+    const assistantMessageText = createMemo(() => {
+      const current = message()
+      if (!current) return ""
+      return cleanAssistantText(getMsgParts(current.id))
+    })
 
     return (
       <>
         <Show when={assistantHeaderMember()}>
-          {(member) => <VirtualTeamAssistantHeader member={member()} />}
+          {(member) => (
+            <VirtualTeamAssistantHeader
+              member={member()}
+              text={assistantMessageText()}
+              keyId={`assistant:${message()?.id ?? member().id}`}
+            />
+          )}
         </Show>
         <Show when={message()}>
           {(message) => (

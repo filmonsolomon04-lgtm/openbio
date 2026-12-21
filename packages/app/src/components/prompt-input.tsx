@@ -79,6 +79,7 @@ import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
+import { VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { showToast } from "@/utils/toast"
 import { ImagePreview } from "@opencode-ai/ui/image-preview"
 import type { ReferenceInfo } from "@opencode-ai/sdk/v2/client"
@@ -1432,6 +1433,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     restoreEndOnFocus = true
     props.ref?.(el)
   }
+
+  const appendTranscript = (transcript: string) => {
+    const text = transcript.trim()
+    if (!text) return
+    const current = prompt.current()
+    const nonImages = current.filter(
+      (part): part is Exclude<ContentPart, ImageAttachmentPart> => part.type !== "image",
+    )
+    const images = current.filter((part): part is ImageAttachmentPart => part.type === "image")
+    let offset = 0
+    const next: ContentPart[] = nonImages.map((part) => {
+      const updated = { ...part, start: offset, end: offset + part.content.length }
+      offset += part.content.length
+      return updated
+    })
+    const existing = nonImages.map((part) => part.content).join("")
+    const content = `${existing.trim().length > 0 ? " " : ""}${text}`
+    next.push({ type: "text", content, start: offset, end: offset + content.length })
+    const cursor = offset + content.length
+    prompt.set([...next, ...images], cursor)
+    requestAnimationFrame(() => {
+      editorRef?.focus()
+      setCursorPosition(editorRef, cursor)
+    })
+  }
   return (
     <div class="relative size-full flex flex-col gap-0">
       {(promptReady(), null)}
@@ -1593,7 +1619,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           <div class="pointer-events-none absolute bottom-2 left-2">
             <div
               aria-hidden={store.mode !== "normal"}
-              class="pointer-events-auto"
+              class="flex items-center gap-1 pointer-events-auto"
               style={{
                 "pointer-events": buttonsSpring() > 0.5 ? "auto" : "none",
               }}
@@ -1617,6 +1643,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <Icon name="plus" class="size-4.5" />
                 </Button>
               </TooltipKeybind>
+              <VoiceBriefButton disabled={store.mode !== "normal"} onTranscript={appendTranscript} />
             </div>
           </div>
         </div>

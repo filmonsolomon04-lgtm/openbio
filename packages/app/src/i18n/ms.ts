@@ -1233,4 +1233,18 @@ export const dict = {
     "Inspect workspace files for missing CTD sections, cross-reference mismatches, and QC gaps.",
   "openbio.workflow.audit.prompt":
     "Help me audit this dossier for gaps. Inspect the workspace files for missing CTD sections, cross-reference mismatches, and QC gaps, then return a prioritized checklist with file references.",
+  "openbio.voice.listen": "Listen",
+  "openbio.voice.listenTo": "Listen to {{name}}",
+  "openbio.voice.generating": "Generating…",
+  "openbio.voice.stop": "Stop",
+  "openbio.voice.unavailable": "Local voice engine is unavailable",
+  "openbio.voice.nothingToRead": "Nothing to read aloud",
+  "openbio.voice.voiceBrief": "Voice briefing (local offline)",
+  "openbio.voice.stopAndTranscribe": "Stop and transcribe locally",
+  "openbio.voice.transcribing": "Transcribing…",
+  "openbio.voice.error.mic": "Microphone access is unavailable. Check browser permission and try again.",
+  "openbio.voice.error.micUnsupported": "Microphone recording is not supported in this browser.",
+  "openbio.voice.error.transcribe": "Voice transcription failed. Please try again.",
+  "openbio.voice.error.empty": "No speech was recognized. Please try again.",
+  "openbio.voice.error.dismiss": "Dismiss voice error",
 }

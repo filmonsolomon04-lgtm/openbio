@@ -1,0 +1,317 @@
+export type VoiceAgent = {
+  id: string
+  voice: string
+  lang: string
+  label: string
+}
+
+export type VoiceStatus = {
+  ok: boolean
+  available: boolean
+  stt_ready: boolean
+  tts_ready: boolean
+  max_upload_bytes: number
+  max_speak_chars: number
+  voices: VoiceAgent[]
+  reason?: string
+}
+
+export type VoiceTranscript = {
+  ok: boolean
+  text: string
+  language: string
+  duration_sec: number
+  elapsed_sec: number
+  rtf: number
+  segments: Array<{ start: number; end: number; text: string }>
+}
+
+export type SpeechChunkOptions = {
+  firstMaxChars?: number
+  nextMaxChars?: number
+  maxTotalChars?: number
+}
+
+export type FetchSpeechParams = {
+  text: string
+  agentId?: string
+  voice?: string
+  speed?: number
+}
+
+const VOICE_API_BASE = "/api/openbio/voice"
+const RECORDER_MIME_TYPES = [
+  "audio/webm;codecs=opus",
+  "audio/webm",
+  "audio/ogg;codecs=opus",
+  "audio/mp4",
+] as const
+
+export function cleanTextForSpeech(markdown: string): string {
+  if (!markdown) return ""
+  let text = markdown.replace(/\r\n?/g, "\n")
+
+  // Fenced code blocks are not useful spoken text; skip them cleanly.
+  text = text.replace(/```[\s\S]*?```/g, " ")
+  text = text.replace(/`([^`]*)`/g, "$1")
+
+  // Images/links keep their visible label; bare URLs are dropped.
+  text = text.replace(/!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
+  text = text.replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
+  text = text.replace(/<https?:\/\/[^>]+>/gi, " ")
+  text = text.replace(/https?:\/\/[^\s<>()]+/gi, " ")
+  text = text.replace(/\bwww\.[^\s<>()]+/gi, " ")
+
+  // HTML tags and common entities.
+  text = text.replace(/<[^>]+>/g, " ")
+  text = text
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, " and ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+
+  // Block Markdown markers.
+  text = text.replace(/^\s{0,3}#{1,6}\s*/gm, "")
+  text = text.replace(/^\s{0,3}>\s?/gm, "")
+  text = text.replace(/^\s*([-*_]\s*){3,}$/gm, " ")
+  text = text.replace(/^\s*[-*+]\s+/gm, "")
+  text = text.replace(/^\s*\d+[.)]\s+/gm, "")
+
+  // Inline emphasis and strikethrough markers (keep the words).
+  text = text.replace(/\*\*\*([^*]+)\*\*\*/g, "$1")
+  text = text.replace(/\*\*([^*]+)\*\*/g, "$1")
+  text = text.replace(/__([^_]+)__/g, "$1")
+  text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1$2")
+  text = text.replace(/(^|[^_\w])_([^_\n]+)_(?![\w_])/g, "$1$2")
+  text = text.replace(/~~([^~]+)~~/g, "$1")
+
+  // Markdown tables and stray decoration.
+  text = text.replace(/\|/g, ", ")
+  text = text.replace(/[*#`~]+/g, " ")
+
+  // Collapse excess whitespace and spacing around punctuation into spoken prose.
+  text = text.replace(/[ \t]+/g, " ")
+  text = text.replace(/ *\n+ */g, " ")
+  text = text.replace(/\s+([,.;:!?])/g, "$1")
+  text = text.replace(/([,;:])(?=\S)/g, "$1 ")
+  text = text.replace(/^[\s.,;:]+/, "")
+  text = text.replace(/\s{2,}/g, " ").trim()
+  return text
+}
+
+const SPEECH_ABBREVIATIONS = new Set([
+  "e.g",
+  "i.e",
+  "vs",
+  "dr",
+  "mr",
+  "mrs",
+  "ms",
+  "prof",
+  "no",
+  "fig",
+  "eq",
+  "approx",
+  "st",
+  "u.s",
+  "u.k",
+  "jr",
+  "sr",
+  "inc",
+  "ltd",
+  "etc",
+])
+
+function isAbbreviationBeforePeriod(before: string) {
+  const token = before.match(/([A-Za-z][A-Za-z.]*)$/)?.[1]
+  if (!token) return false
+  if (token.length === 1 && token === token.toUpperCase()) return true
+  return SPEECH_ABBREVIATIONS.has(token.toLowerCase())
+}
+
+function splitSentences(text: string): string[] {
+  const sentences: string[] = []
+  let start = 0
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (char !== "." && char !== "!" && char !== "?") {
+      index++
+      continue
+    }
+    let end = index + 1
+    while (end < text.length && /[.!?]/.test(text[end]!)) end++
+    while (end < text.length && /["')\]]/.test(text[end]!)) end++
+    const next = text[end]
+    const atBoundary = end >= text.length || /\s/.test(next!)
+    const abbreviation = char === "." && isAbbreviationBeforePeriod(text.slice(start, index))
+    if (atBoundary && !abbreviation) {
+      const sentence = text.slice(start, end).trim()
+      if (sentence) sentences.push(sentence)
+      start = end
+      index = end
+      continue
+    }
+    index = end
+  }
+  const tail = text.slice(start).trim()
+  if (tail) sentences.push(tail)
+  return sentences
+}
+
+function findSplitIndex(text: string, limit: number): number {
+  const window = text.slice(0, Math.min(text.length, Math.max(1, limit) + 1))
+  const minCut = Math.max(1, Math.floor(limit * 0.4))
+  let best = -1
+  for (const separator of [", ", "; ", ": ", " \u2014 ", " \u2013 ", " - "]) {
+    const found = window.lastIndexOf(separator)
+    if (found >= minCut) best = Math.max(best, found + separator.length)
+  }
+  if (best < 0) {
+    const space = window.lastIndexOf(" ")
+    if (space >= minCut) best = space + 1
+  }
+  if (best < 0) best = Math.min(text.length, Math.max(1, limit))
+  if (best <= 0) best = Math.min(text.length, Math.max(1, limit))
+  return Math.min(best, text.length)
+}
+
+export function splitSpeechChunks(text: string, opts: SpeechChunkOptions = {}): string[] {
+  const firstMaxChars = Math.max(1, Math.floor(opts.firstMaxChars ?? 180))
+  const nextMaxChars = Math.max(1, Math.floor(opts.nextMaxChars ?? 320))
+  const maxTotalChars = Math.max(1, Math.floor(opts.maxTotalChars ?? 4000))
+
+  let capped = text.replace(/\s+/g, " ").trim()
+  if (!capped) return []
+  if (capped.length > maxTotalChars) {
+    const slice = capped.slice(0, maxTotalChars)
+    const sentenceEnd = Math.max(
+      slice.lastIndexOf(". "),
+      slice.lastIndexOf("! "),
+      slice.lastIndexOf("? "),
+    )
+    if (sentenceEnd >= Math.floor(maxTotalChars * 0.4)) {
+      capped = slice.slice(0, sentenceEnd + 1).trimEnd()
+    } else {
+      const lastSpace = slice.lastIndexOf(" ")
+      capped = (lastSpace >= Math.floor(maxTotalChars * 0.6) ? slice.slice(0, lastSpace) : slice).trimEnd()
+    }
+  }
+  if (!capped) return []
+
+  const sentences = splitSentences(capped)
+  if (sentences.length === 0) return []
+
+  const chunks: string[] = []
+  const firstSentence = sentences.shift()!
+  if (firstSentence.length <= firstMaxChars) {
+    chunks.push(firstSentence)
+  } else {
+    const cut = findSplitIndex(firstSentence, firstMaxChars)
+    const head = firstSentence.slice(0, cut).trim()
+    if (head) chunks.push(head)
+    const remainder = firstSentence.slice(cut).trim()
+    if (remainder) sentences.unshift(remainder)
+  }
+
+  let current = ""
+  const flush = () => {
+    const value = current.trim()
+    if (value) chunks.push(value)
+    current = ""
+  }
+
+  for (const sentence of sentences) {
+    if (sentence.length > nextMaxChars) {
+      flush()
+      let rest = sentence
+      while (rest.length > nextMaxChars) {
+        const cut = findSplitIndex(rest, nextMaxChars)
+        const piece = rest.slice(0, cut).trim()
+        if (piece) chunks.push(piece)
+        rest = rest.slice(cut).trim()
+      }
+      if (rest) current = rest
+      continue
+    }
+    const candidate = current ? `${current} ${sentence}` : sentence
+    if (candidate.length <= nextMaxChars) {
+      current = candidate
+    } else {
+      flush()
+      current = sentence
+    }
+  }
+  flush()
+  return chunks
+}
+
+export function pickRecorderMimeType(): string | undefined {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return undefined
+  }
+  for (const type of RECORDER_MIME_TYPES) {
+    if (MediaRecorder.isTypeSupported(type)) return type
+  }
+  return undefined
+}
+
+async function readErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: unknown }
+    if (body && typeof body.error === "string" && body.error) return body.error
+  } catch {
+    // Ignore non-JSON error bodies.
+  }
+  return `Voice request failed (HTTP ${response.status})`
+}
+
+export async function fetchVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus> {
+  const response = await fetch(`${VOICE_API_BASE}/status`, {
+    method: "GET",
+    credentials: "same-origin",
+    signal,
+  })
+  if (!response.ok) throw new Error(await readErrorMessage(response))
+  return (await response.json()) as VoiceStatus
+}
+
+export async function transcribeAudioBlob(
+  blob: Blob,
+  filename?: string,
+  signal?: AbortSignal,
+): Promise<VoiceTranscript> {
+  const form = new FormData()
+  if (filename) form.append("file", blob, filename)
+  else form.append("file", blob)
+  const response = await fetch(`${VOICE_API_BASE}/transcribe`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "X-OpenBio-Voice": "1" },
+    body: form,
+    signal,
+  })
+  if (!response.ok) throw new Error(await readErrorMessage(response))
+  return (await response.json()) as VoiceTranscript
+}
+
+export async function fetchSpeechAudio(params: FetchSpeechParams, signal?: AbortSignal): Promise<Blob> {
+  const body: Record<string, unknown> = { text: params.text }
+  if (params.agentId !== undefined) body.agentId = params.agentId
+  if (params.voice !== undefined) body.voice = params.voice
+  if (params.speed !== undefined) body.speed = params.speed
+  const response = await fetch(`${VOICE_API_BASE}/speak`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      "X-OpenBio-Voice": "1",
+    },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!response.ok) throw new Error(await readErrorMessage(response))
+  return await response.blob()
+}

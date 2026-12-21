@@ -1,6 +1,8 @@
 import { createMemo, For, Show } from "solid-js"
 import type { Part as PartType, ToolPart } from "@opencode-ai/sdk/v2"
+import { useLanguage } from "@/context/language"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
+import { VoiceListenButton } from "./voice-listen-button"
 import {
   formatConsultRecipientLabel,
   getVirtualTeamMember,
@@ -57,7 +59,12 @@ function taskFindings(part: ToolPart) {
   return ""
 }
 
-export function VirtualTeamAssistantHeader(props: { member: VirtualTeamMember }) {
+export function VirtualTeamAssistantHeader(props: {
+  member: VirtualTeamMember
+  text?: string
+  keyId?: string
+}) {
+  const language = useLanguage()
   return (
     <div
       data-component="openbio-assistant-header"
@@ -70,11 +77,18 @@ export function VirtualTeamAssistantHeader(props: { member: VirtualTeamMember })
         <span class="openbio-assistant-role">{props.member.title}</span>
       </div>
       <span class="openbio-specialist-pill">AI Agent · read-only</span>
+      <VoiceListenButton
+        keyId={props.keyId ?? `${props.member.id}:assistant`}
+        agentId={props.member.id}
+        text={props.text ?? ""}
+        label={language.t("openbio.voice.listenTo", { name: props.member.name })}
+      />
     </div>
   )
 }
 
 export function VirtualTeamTaskCard(props: { part: ToolPart; member: VirtualTeamMember }) {
+  const language = useLanguage()
   const status = createMemo(() => taskStatus(props.part))
   const findings = createMemo(() => taskFindings(props.part))
   return (
@@ -92,6 +106,12 @@ export function VirtualTeamTaskCard(props: { part: ToolPart; member: VirtualTeam
           <span class="openbio-specialist-card-role">{props.member.title}</span>
         </div>
         <span class="openbio-specialist-pill">AI Agent · read-only</span>
+        <VoiceListenButton
+          keyId={`specialist:${props.part.id}:${props.member.id}`}
+          agentId={props.member.id}
+          text={findings()}
+          label={language.t("openbio.voice.listenTo", { name: props.member.name })}
+        />
         <span
           data-openbio-specialist-status={status().key}
           class="openbio-specialist-status"

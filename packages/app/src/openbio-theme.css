@@ -2373,3 +2373,173 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
     padding-inline: 20px;
   }
 }
+
+/* VT2.3: local offline voice briefing mic + listen/stop playback controls. */
+.openbio-voice-listen-btn,
+.openbio-voice-brief-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--rule);
+  border-radius: 9999px;
+  background: var(--surface);
+  color: var(--deep);
+  font-family: var(--openbio-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
+}
+
+.openbio-voice-listen-btn {
+  min-height: 24px;
+  padding: 3px 8px;
+}
+
+.openbio-voice-brief-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+}
+
+.openbio-voice-listen-btn:hover:not(:disabled),
+.openbio-voice-listen-btn:focus-visible,
+.openbio-voice-brief-btn:hover:not(:disabled),
+.openbio-voice-brief-btn:focus-visible {
+  border-color: color-mix(in srgb, var(--brass) 46%, var(--rule));
+  background: var(--brass-tint);
+  color: var(--deep);
+  outline: none;
+}
+
+.openbio-voice-listen-btn:disabled,
+.openbio-voice-brief-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.openbio-voice-listen-btn-loading,
+.openbio-voice-listen-btn-playing {
+  border-color: rgba(27, 52, 64, 0.32);
+  background: #eef3f5;
+  color: #1b3440;
+}
+
+.openbio-voice-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.openbio-voice-btn-label {
+  white-space: nowrap;
+}
+
+.openbio-voice-brief-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.openbio-voice-brief-btn-recording {
+  border-color: rgba(185, 28, 28, 0.32);
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.openbio-voice-brief-btn-transcribing:disabled {
+  cursor: progress;
+  opacity: 0.78;
+}
+
+.openbio-voice-recording-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: #dc2626;
+  animation: openbio-voice-pulse 1.25s ease-in-out infinite;
+}
+
+.openbio-voice-elapsed {
+  font-family: var(--openbio-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+}
+
+.openbio-voice-spinner {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 9999px;
+  opacity: 0.75;
+  animation: openbio-voice-spin 0.75s linear infinite;
+}
+
+.openbio-voice-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 300px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  padding: 3px 6px;
+  color: #b91c1c;
+  font-family: var(--openbio-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 13px;
+}
+
+.openbio-voice-error-text {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.openbio-voice-error-dismiss {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  color: inherit;
+  font-size: 14px;
+  line-height: 12px;
+  cursor: pointer;
+}
+
+.openbio-voice-error-dismiss:hover,
+.openbio-voice-error-dismiss:focus-visible {
+  opacity: 0.65;
+  outline: none;
+}
+
+@keyframes openbio-voice-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes openbio-voice-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(220, 38, 38, 0);
+  }
+}

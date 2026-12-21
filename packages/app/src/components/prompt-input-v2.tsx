@@ -35,6 +35,7 @@ import {
   requestPromptFocus,
 } from "@/openbio/virtual-team-state"
 import { OpenBioConsultChip } from "@/openbio/virtual-team-drawer"
+import { VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { showToast } from "@/utils/toast"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@opencode-ai/session-ui/v2/prompt-input"
 import {
@@ -49,6 +50,10 @@ export type PromptInputV2ComposerProps = {
   borderUnderlay?: boolean
 }
 
+type PromptInputV2Part = ReturnType<PromptInputV2ComposerController["parts"]>[number]
+type PromptInputV2ImagePart = Extract<PromptInputV2Part, { type: "image" }>
+type PromptInputV2ContentPart = Exclude<PromptInputV2Part, PromptInputV2ImagePart>
+
 export type PromptInputV2ControllerProps = Omit<PromptInputProps, "class" | "submission">
 export type PromptInputV2ComposerController = PromptInputV2Interaction & {
   readonly model: PromptInputProps["controls"]["model"]
@@ -61,6 +66,26 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   const language = useLanguage()
   const mode = () => props.controller.openbio.mode()
 
+  const appendTranscript = (transcript: string) => {
+    const text = transcript.trim()
+    if (!text) return
+    const parts = props.controller.parts()
+    const nonImages = parts.filter((part): part is PromptInputV2ContentPart => part.type !== "image")
+    const images = parts.filter((part): part is PromptInputV2ImagePart => part.type === "image")
+    let offset = 0
+    const next: PromptInputV2Part[] = nonImages.map((part) => {
+      const updated = { ...part, start: offset, end: offset + part.content.length }
+      offset += part.content.length
+      return updated
+    })
+    const existing = nonImages.map((part) => part.content).join("")
+    const content = `${existing.trim().length > 0 ? " " : ""}${text}`
+    next.push({ type: "text", content, start: offset, end: offset + content.length })
+    const cursor = offset + content.length
+    props.controller.onInput(`${existing}${content}`, [...next, ...images], cursor)
+    props.controller.restoreFocus(cursor)
+  }
+
   return (
     <div class="flex flex-col gap-3" data-component="openbio-composer" data-openbio-mode={mode()}>
       <OpenBioModeToggle controller={props.controller.openbio} />
@@ -72,6 +97,7 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
         variantControlVisible={!props.controller.model.loading}
         attachKeybind={command.keybindParts("file.attach")}
         attachShortcut={command.keybind("file.attach")}
+        leadingControl={<VoiceBriefButton onTranscript={appendTranscript} />}
         modelControl={
           <PromptInputV2ModelControl
             loading={props.controller.model.loading}
