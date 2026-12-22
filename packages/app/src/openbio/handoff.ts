@@ -1,6 +1,7 @@
 import type { Message, Part } from "@opencode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import type { Prompt } from "@/context/prompt-state"
+import { stripOpenDocDirectives } from "./doc-client"
 import { isPlanFamilyAgent } from "./virtual-team"
 
 export const HANDOFF_TEXT_LIMIT = 24000
@@ -53,7 +54,7 @@ export function cleanAssistantText(parts: readonly Part[] | undefined, limit = H
   return clip(
     parts
       .filter((part) => part.type === "text" && !part.synthetic && !part.ignored)
-      .map((part) => (part.type === "text" ? part.text.trim() : ""))
+      .map((part) => (part.type === "text" ? stripOpenDocDirectives(part.text).trim() : ""))
       .filter(Boolean)
       .join("\n\n"),
     limit,

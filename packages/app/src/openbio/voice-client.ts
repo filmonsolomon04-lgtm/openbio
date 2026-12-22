@@ -1,3 +1,5 @@
+import { stripOpenDocDirectives } from "./doc-client"
+
 export type VoiceAgent = {
   id: string
   voice: string
@@ -85,7 +87,7 @@ function stripSpokenPreamble(text: string): string {
 
 export function cleanTextForSpeech(markdown: string): string {
   if (!markdown) return ""
-  let text = markdown.replace(/\r\n?/g, "\n")
+  let text = stripOpenDocDirectives(markdown).replace(/\r\n?/g, "\n")
 
   // Fenced code blocks are not useful spoken text; skip them cleanly.
   text = text.replace(/```[\s\S]*?```/g, " ")

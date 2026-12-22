@@ -2,57 +2,44 @@ import { createEffect } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
 import {
-  DocApiError,
-  fetchWorkspaceRawBlob,
-  listWorkspaceDocs,
-  readWorkspaceDoc,
-  writeWorkspaceDoc,
-  type WorkspaceDocEntry,
-  type WorkspaceDocKind,
+  fetchWorkspacePdfBlob,
+  listWorkspacePdfs,
+  resolveRequestedPdfPath,
+  type WorkspacePdfEntry,
 } from "./doc-client"
-
-export type DocFilter = "all" | "markdown" | "pdf"
-export type DocViewMode = "preview" | "edit"
 
 export const DOC_DEFAULT_SPLIT_WIDTH_PCT = 46
 export const DOC_MIN_SPLIT_WIDTH_PCT = 30
 export const DOC_MAX_SPLIT_WIDTH_PCT = 65
-export const DOC_EXTERNAL_CHECK_INTERVAL_MS = 4500
+export const DOC_EXTERNAL_CHECK_INTERVAL_MS = 5000
+export const DOC_UPDATED_NOTICE_MS = 2400
 
-export type PersistedDocState = {
+export type PdfTabState = {
   open: boolean
-  selectedPath: string | null
+  tabs: string[]
+  activeTab: string | null
   splitWidthPct: number
-  filter: DocFilter
-  viewMode: DocViewMode
 }
 
 export type DocRuntimeState = {
-  files: WorkspaceDocEntry[]
+  files: WorkspacePdfEntry[]
   loadingList: boolean
   listError: string | null
   searchQuery: string
-  docLoading: boolean
-  docError: string | null
-  savedContent: string
-  draftContent: string
-  mtimeMs: number | null
-  currentSize: number
-  currentKind: WorkspaceDocKind | null
-  saving: boolean
-  saveNotice: string | null
-  conflictMtimeMs: number | null
-  diskChangedExternally: boolean
+  pdfLoading: boolean
+  pdfError: string | null
+  loadedTabPath: string | null
   rawBlobUrl: string | null
   rawMimeType: string | null
+  mtimeMs: number | null
+  pdfUpdatedNotice: string | null
 }
 
-const DEFAULT_PERSISTED: PersistedDocState = {
+const DEFAULT_PERSISTED: PdfTabState = {
   open: false,
-  selectedPath: null,
+  tabs: [],
+  activeTab: null,
   splitWidthPct: DOC_DEFAULT_SPLIT_WIDTH_PCT,
-  filter: "all",
-  viewMode: "preview",
 }
 
 const DEFAULT_RUNTIME: DocRuntimeState = {
@@ -60,33 +47,52 @@ const DEFAULT_RUNTIME: DocRuntimeState = {
   loadingList: false,
   listError: null,
   searchQuery: "",
-  docLoading: false,
-  docError: null,
-  savedContent: "",
-  draftContent: "",
-  mtimeMs: null,
-  currentSize: 0,
-  currentKind: null,
-  saving: false,
-  saveNotice: null,
-  conflictMtimeMs: null,
-  diskChangedExternally: false,
+  pdfLoading: false,
+  pdfError: null,
+  loadedTabPath: null,
   rawBlobUrl: null,
   rawMimeType: null,
+  mtimeMs: null,
+  pdfUpdatedNotice: null,
 }
 
 let activeDirectory = ""
 let rawRevoke: (() => void) | undefined
 let listAbort: AbortController | undefined
-let fileAbort: AbortController | undefined
-let fileLoadId = 0
+let pdfAbort: AbortController | undefined
+let pdfLoadId = 0
+let updatedNoticeTimer: ReturnType<typeof setTimeout> | undefined
 
-const [persistedState, setPersistedState] = createStore<PersistedDocState>({ ...DEFAULT_PERSISTED })
+const [persistedState, setPersistedState] = createStore<PdfTabState>({ ...DEFAULT_PERSISTED })
 const [state, setState] = createStore<DocRuntimeState>({ ...DEFAULT_RUNTIME })
 
 function clampWidth(value: number) {
   if (!Number.isFinite(value)) return DOC_DEFAULT_SPLIT_WIDTH_PCT
   return Math.min(DOC_MAX_SPLIT_WIDTH_PCT, Math.max(DOC_MIN_SPLIT_WIDTH_PCT, Math.round(value * 10) / 10))
+}
+
+export function openPdfTabState(state: PdfTabState, path: string): PdfTabState {
+  if (!path) return state
+  const tabs = state.tabs.includes(path) ? [...state.tabs] : [...state.tabs, path]
+  return { ...state, open: true, tabs, activeTab: path }
+}
+
+export function selectPdfTabState(state: PdfTabState, path: string): PdfTabState {
+  if (!state.tabs.includes(path)) return state
+  return { ...state, activeTab: path }
+}
+
+export function closePdfTabState(state: PdfTabState, path: string): PdfTabState {
+  const index = state.tabs.indexOf(path)
+  if (index < 0) return state
+  const tabs = state.tabs.filter((tab) => tab !== path)
+  if (state.activeTab !== path) return { ...state, tabs }
+  const adjacent = tabs.length === 0 ? null : tabs[Math.min(index, tabs.length - 1)] ?? null
+  return { ...state, tabs, activeTab: adjacent }
+}
+
+export function collapseWorkbenchState(state: PdfTabState): PdfTabState {
+  return { ...state, open: false }
 }
 
 function storageKey(directory: string) {
@@ -101,18 +107,17 @@ function persist() {
       storageKey(activeDirectory),
       JSON.stringify({
         open: persistedState.open,
-        selectedPath: persistedState.selectedPath,
+        tabs: persistedState.tabs,
+        activeTab: persistedState.activeTab,
         splitWidthPct: persistedState.splitWidthPct,
-        filter: persistedState.filter,
-        viewMode: persistedState.viewMode,
-      } satisfies PersistedDocState),
+      } satisfies PdfTabState),
     )
   } catch {
     // Persistence is best-effort when storage is blocked or full.
   }
 }
 
-function loadPersisted(directory: string): PersistedDocState {
+function loadPersisted(directory: string): PdfTabState {
   try {
     if (typeof localStorage === "undefined") return { ...DEFAULT_PERSISTED }
     const raw = localStorage.getItem(storageKey(directory))
@@ -120,18 +125,37 @@ function loadPersisted(directory: string): PersistedDocState {
     const value = JSON.parse(raw) as unknown
     if (!value || typeof value !== "object" || Array.isArray(value)) return { ...DEFAULT_PERSISTED }
     const input = value as Record<string, unknown>
-    const filter = input.filter === "markdown" || input.filter === "pdf" ? input.filter : "all"
-    const viewMode = input.viewMode === "edit" ? "edit" : "preview"
+    const tabs = Array.isArray(input.tabs)
+      ? [...new Set(input.tabs.filter((item): item is string => typeof item === "string" && item.length > 0))]
+      : []
+    const activeTab =
+      typeof input.activeTab === "string" && tabs.includes(input.activeTab) ? input.activeTab : null
     return {
       open: input.open === true,
-      selectedPath: typeof input.selectedPath === "string" && input.selectedPath.length > 0 ? input.selectedPath : null,
+      tabs,
+      activeTab,
       splitWidthPct: clampWidth(typeof input.splitWidthPct === "number" ? input.splitWidthPct : DOC_DEFAULT_SPLIT_WIDTH_PCT),
-      filter,
-      viewMode,
     }
   } catch {
     return { ...DEFAULT_PERSISTED }
   }
+}
+
+function clearUpdatedNotice() {
+  if (updatedNoticeTimer !== undefined) {
+    clearTimeout(updatedNoticeTimer)
+    updatedNoticeTimer = undefined
+  }
+  setState("pdfUpdatedNotice", null)
+}
+
+function showUpdatedNotice(text: string) {
+  clearUpdatedNotice()
+  setState("pdfUpdatedNotice", text)
+  updatedNoticeTimer = setTimeout(() => {
+    updatedNoticeTimer = undefined
+    setState("pdfUpdatedNotice", null)
+  }, DOC_UPDATED_NOTICE_MS)
 }
 
 function clearRawBlob() {
@@ -146,18 +170,21 @@ function clearRawBlob() {
   }
   setState("rawBlobUrl", null)
   setState("rawMimeType", null)
+  setState("loadedTabPath", null)
+  setState("mtimeMs", null)
 }
 
-function cancelFileLoad() {
-  fileLoadId++
-  fileAbort?.abort()
-  fileAbort = undefined
+function cancelPdfLoad() {
+  pdfLoadId++
+  pdfAbort?.abort()
+  pdfAbort = undefined
 }
 
 function resetRuntime() {
-  cancelFileLoad()
+  cancelPdfLoad()
   listAbort?.abort()
   listAbort = undefined
+  clearUpdatedNotice()
   clearRawBlob()
   setState({ ...DEFAULT_RUNTIME })
 }
@@ -167,17 +194,6 @@ function activateDirectory(directory: string) {
   activeDirectory = directory
   resetRuntime()
   setPersistedState({ ...loadPersisted(directory) })
-}
-
-function inferKind(relPath: string): WorkspaceDocKind | null {
-  const lower = relPath.toLowerCase()
-  if (lower.endsWith(".md") || lower.endsWith(".mdx") || lower.endsWith(".markdown")) return "markdown"
-  if (lower.endsWith(".pdf")) return "pdf"
-  if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp")) {
-    return "image"
-  }
-  if (lower.endsWith(".txt") || lower.endsWith(".json") || lower.endsWith(".jsonc")) return "text"
-  return null
 }
 
 function errorMessage(error: unknown) {
@@ -193,7 +209,7 @@ async function refreshFiles() {
   setState("loadingList", true)
   setState("listError", null)
   try {
-    const result = await listWorkspaceDocs(directory, abort.signal)
+    const result = await listWorkspacePdfs(directory, abort.signal)
     if (abort.signal.aborted || activeDirectory !== directory) return
     setState("files", Array.isArray(result.files) ? result.files : [])
   } catch (error) {
@@ -205,94 +221,166 @@ async function refreshFiles() {
   }
 }
 
-async function selectFile(relPath: string) {
+async function loadPdf(path: string, options?: { force?: boolean; notice?: string }) {
   const directory = activeDirectory
-  if (!directory || !relPath) return
-  cancelFileLoad()
-  const loadId = fileLoadId
-  const abort = new AbortController()
-  fileAbort = abort
-  clearRawBlob()
-  setPersistedState("selectedPath", relPath)
-  persist()
+  if (!directory || !path) return false
+  if (
+    options?.force !== true &&
+    state.loadedTabPath === path &&
+    state.rawBlobUrl &&
+    !state.pdfLoading &&
+    !state.pdfError
+  ) {
+    return true
+  }
 
-  const entry = state.files.find((item) => item.path === relPath)
-  const kind = entry?.kind ?? inferKind(relPath)
-  setState({
-    docLoading: true,
-    docError: null,
-    savedContent: "",
-    draftContent: "",
-    mtimeMs: entry?.mtimeMs ?? null,
-    currentSize: entry?.size ?? 0,
-    currentKind: kind,
-    saving: false,
-    saveNotice: null,
-    conflictMtimeMs: null,
-    diskChangedExternally: false,
-  })
+  cancelPdfLoad()
+  const loadId = pdfLoadId
+  const abort = new AbortController()
+  pdfAbort = abort
+  clearUpdatedNotice()
+  clearRawBlob()
+  setState("pdfLoading", true)
+  setState("pdfError", null)
 
   try {
-    if (kind === "pdf" || kind === "image") {
-      const raw = await fetchWorkspaceRawBlob(directory, relPath, abort.signal)
-      if (loadId !== fileLoadId || abort.signal.aborted || activeDirectory !== directory) {
-        raw.revoke()
-        return
-      }
-      rawRevoke = raw.revoke
-      setState({
-        rawBlobUrl: raw.blobUrl,
-        rawMimeType: raw.mimeType,
-        docLoading: false,
-        currentKind: kind,
-      })
-      return
+    const raw = await fetchWorkspacePdfBlob(directory, path, abort.signal)
+    if (
+      loadId !== pdfLoadId ||
+      abort.signal.aborted ||
+      activeDirectory !== directory ||
+      persistedState.activeTab !== path
+    ) {
+      raw.revoke()
+      return false
     }
-
-    const result = await readWorkspaceDoc(directory, relPath, abort.signal)
-    if (loadId !== fileLoadId || abort.signal.aborted || activeDirectory !== directory) return
+    rawRevoke = raw.revoke
+    const entry = state.files.find((item) => item.path === path)
     setState({
-      savedContent: result.content,
-      draftContent: result.content,
-      mtimeMs: result.mtimeMs,
-      currentSize: result.size,
-      currentKind: result.kind,
-      docLoading: false,
-      docError: null,
+      rawBlobUrl: raw.blobUrl,
+      rawMimeType: raw.mimeType,
+      loadedTabPath: path,
+      mtimeMs: raw.mtimeMs ?? entry?.mtimeMs ?? null,
+      pdfLoading: false,
+      pdfError: null,
     })
+    if (options?.notice) showUpdatedNotice(options.notice)
+    return true
   } catch (error) {
-    if (loadId !== fileLoadId || abort.signal.aborted || activeDirectory !== directory) return
-    if (error instanceof Error && error.name === "AbortError") return
-    setState("docLoading", false)
-    setState("docError", errorMessage(error))
+    if (loadId !== pdfLoadId || abort.signal.aborted || activeDirectory !== directory) return false
+    if (error instanceof Error && error.name === "AbortError") return false
+    setState("pdfLoading", false)
+    setState("pdfError", errorMessage(error))
+    return false
   } finally {
-    if (fileAbort === abort) fileAbort = undefined
+    if (pdfAbort === abort) pdfAbort = undefined
   }
 }
 
 async function openWorkbench() {
+  const directory = activeDirectory
   setPersistedState("open", true)
   persist()
   await refreshFiles()
-  const selected = persistedState.selectedPath
-  if (selected && !state.docError) {
-    const stillPresent = state.files.length === 0 || state.files.some((item) => item.path === selected)
-    if (stillPresent) await selectFile(selected)
-  }
+  if (activeDirectory !== directory) return
+  const active = persistedState.activeTab
+  if (active && persistedState.tabs.includes(active)) await loadPdf(active)
 }
 
-function closeWorkbench() {
-  setPersistedState("open", false)
+function collapseWorkbench() {
+  setPersistedState({ ...collapseWorkbenchState(persistedState) })
   persist()
-  resetRuntime()
+  cancelPdfLoad()
+  clearUpdatedNotice()
+  clearRawBlob()
+  setState("pdfLoading", false)
+  setState("pdfError", null)
 }
 
 function toggleWorkbench() {
   if (persistedState.open) {
-    closeWorkbench()
+    collapseWorkbench()
     return
   }
   void openWorkbench()
+}
+
+async function openPdfTab(path: string) {
+  if (!path) return false
+  const next = openPdfTabState(persistedState, path)
+  setPersistedState({ open: next.open, tabs: next.tabs, activeTab: next.activeTab })
+  persist()
+  return loadPdf(path)
+}
+
+async function selectPdfTab(path: string) {
+  if (!persistedState.tabs.includes(path)) return openPdfTab(path)
+  if (persistedState.activeTab === path && state.loadedTabPath === path && state.rawBlobUrl) return true
+  const next = selectPdfTabState(persistedState, path)
+  setPersistedState("activeTab", next.activeTab)
+  persist()
+  return loadPdf(path)
+}
+
+async function closePdfTab(path: string) {
+  const wasActive = persistedState.activeTab === path
+  const next = closePdfTabState(persistedState, path)
+  if (next === persistedState) return
+  setPersistedState({ tabs: next.tabs, activeTab: next.activeTab })
+  persist()
+  if (!wasActive) return
+  cancelPdfLoad()
+  clearUpdatedNotice()
+  clearRawBlob()
+  setState("pdfLoading", false)
+  setState("pdfError", null)
+  if (next.activeTab) await loadPdf(next.activeTab)
+}
+
+async function openRequestedPdf(requestedPath: string) {
+  const directory = activeDirectory
+  if (!directory || !requestedPath) return undefined
+  let resolved = resolveRequestedPdfPath(requestedPath, state.files)
+  if (!resolved) {
+    await refreshFiles()
+    if (activeDirectory !== directory) return undefined
+    resolved = resolveRequestedPdfPath(requestedPath, state.files)
+  }
+  if (!resolved) return undefined
+  await openPdfTab(resolved)
+  return resolved
+}
+
+async function ensureWorkbenchLoaded() {
+  if (!persistedState.open) return
+  if (state.loadingList) return
+  if (state.files.length === 0) await refreshFiles()
+  const active = persistedState.activeTab
+  if (active && persistedState.tabs.includes(active)) await loadPdf(active)
+}
+
+async function reloadActivePdf() {
+  const active = persistedState.activeTab
+  if (active) await loadPdf(active, { force: true })
+}
+
+async function checkPdfUpdates() {
+  if (!persistedState.open) return
+  const directory = activeDirectory
+  const active = persistedState.activeTab
+  if (!directory || !active || state.pdfLoading) return
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+  try {
+    const result = await listWorkspacePdfs(directory)
+    if (activeDirectory !== directory || persistedState.activeTab !== active) return
+    setState("files", Array.isArray(result.files) ? result.files : [])
+    const entry = state.files.find((item) => item.path === active)
+    if (!entry || typeof state.mtimeMs !== "number") return
+    if (Math.abs(entry.mtimeMs - state.mtimeMs) <= 1) return
+    await loadPdf(active, { force: true, notice: "PDF updated" })
+  } catch {
+    // Ignore transient polling failures; the next poll retries.
+  }
 }
 
 function setSplitWidthPct(value: number) {
@@ -300,117 +388,17 @@ function setSplitWidthPct(value: number) {
   persist()
 }
 
-function setFilter(value: DocFilter) {
-  setPersistedState("filter", value)
-  persist()
-}
-
-function setViewMode(value: DocViewMode) {
-  setPersistedState("viewMode", value)
-  persist()
-}
-
 function setSearchQuery(value: string) {
   setState("searchQuery", value)
 }
 
-function setDraftContent(value: string) {
-  setState("draftContent", value)
-  setState("saveNotice", null)
-}
-
-function revertDraft() {
-  setState("draftContent", state.savedContent)
-  setState("saveNotice", "Reverted")
-}
-
-async function reloadFile() {
-  const selected = persistedState.selectedPath
-  if (selected) await selectFile(selected)
-}
-
-async function saveFile(options?: { force?: boolean }) {
-  const directory = activeDirectory
-  const relPath = persistedState.selectedPath
-  if (!directory || !relPath || state.saving) return false
-  if (state.currentKind !== "markdown" && state.currentKind !== "text") return false
-  const content = state.draftContent
-  setState("saving", true)
-  setState("saveNotice", null)
-  try {
-    const result = await writeWorkspaceDoc({
-      directory,
-      path: relPath,
-      content,
-      expectedMtimeMs: state.mtimeMs ?? undefined,
-      force: options?.force === true,
-    })
-    if (directory !== activeDirectory || persistedState.selectedPath !== relPath) return false
-    setState("savedContent", content)
-    setState("mtimeMs", result.mtimeMs)
-    setState("currentSize", result.size)
-    setState("conflictMtimeMs", null)
-    setState("diskChangedExternally", false)
-    setState("saveNotice", "Saved")
-    setState("files", (files) =>
-      files.map((entry) =>
-        entry.path === relPath ? { ...entry, mtimeMs: result.mtimeMs, size: result.size } : entry,
-      ),
-    )
-    return true
-  } catch (error) {
-    if (directory !== activeDirectory || persistedState.selectedPath !== relPath) return false
-    if (error instanceof DocApiError && error.status === 409) {
-      setState("conflictMtimeMs", error.currentMtimeMs ?? null)
-      setState("saveNotice", null)
-      return false
-    }
-    setState("saveNotice", `Save failed: ${errorMessage(error)}`)
-    return false
-  } finally {
-    if (activeDirectory === directory && persistedState.selectedPath === relPath) setState("saving", false)
-  }
-}
-
-async function forceOverwriteDisk() {
-  return saveFile({ force: true })
-}
-
-async function checkExternalChanges() {
-  if (!persistedState.open) return
-  const directory = activeDirectory
-  const relPath = persistedState.selectedPath
-  if (!directory || !relPath || state.saving || state.docLoading || state.conflictMtimeMs !== null) return
-  if (state.currentKind !== "markdown" && state.currentKind !== "text") return
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") return
-  if (typeof state.mtimeMs !== "number") return
-  try {
-    const result = await readWorkspaceDoc(directory, relPath)
-    if (activeDirectory !== directory || persistedState.selectedPath !== relPath) return
-    if (typeof state.mtimeMs !== "number" || Math.abs(result.mtimeMs - state.mtimeMs) <= 1) return
-    if (state.draftContent === state.savedContent) {
-      setState("savedContent", result.content)
-      setState("draftContent", result.content)
-      setState("mtimeMs", result.mtimeMs)
-      setState("currentSize", result.size)
-      setState("saveNotice", "Updated from disk")
-      return
-    }
-    setState("diskChangedExternally", true)
-  } catch {
-    // Ignore transient external-check failures; the next poll retries.
-  }
-}
-
 function releaseResources() {
-  collapseInlineState()
-}
-
-function collapseInlineState() {
-  cancelFileLoad()
+  cancelPdfLoad()
   listAbort?.abort()
   listAbort = undefined
+  clearUpdatedNotice()
   clearRawBlob()
+  setState("pdfLoading", false)
 }
 
 export function clampDocSplitWidthPct(value: number) {
@@ -428,26 +416,23 @@ export function useDocWorkbench() {
     persisted: persistedState,
     activeDirectory: () => activeDirectory,
     isOpen: () => persistedState.open,
-    selectedPath: () => persistedState.selectedPath,
+    tabs: () => persistedState.tabs,
+    activeTab: () => persistedState.activeTab,
     splitWidthPct: () => persistedState.splitWidthPct,
-    filter: () => persistedState.filter,
-    viewMode: () => persistedState.viewMode,
-    isDirty: () => state.draftContent !== state.savedContent,
     openWorkbench,
-    closeWorkbench,
+    collapseWorkbench,
+    closeWorkbench: collapseWorkbench,
     toggleWorkbench,
-    selectFile,
-    reloadFile,
+    openPdfTab,
+    selectPdfTab,
+    closePdfTab,
+    openRequestedPdf,
+    ensureWorkbenchLoaded,
     refreshFiles,
-    saveFile,
-    forceOverwriteDisk,
-    revertDraft,
+    reloadActivePdf,
+    checkPdfUpdates,
     setSplitWidthPct,
-    setFilter,
-    setViewMode,
     setSearchQuery,
-    setDraftContent,
-    checkExternalChanges,
     releaseResources,
   }
 }

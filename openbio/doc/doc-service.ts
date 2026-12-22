@@ -1,17 +1,17 @@
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type DocKind = "markdown" | "pdf" | "text" | "image";
+export type DocKind = "pdf";
 
 export type DocFileEntry = {
   path: string;
   name: string;
-  ext: string;
-  kind: DocKind;
+  ext: ".pdf";
+  kind: "pdf";
   size: number;
   mtimeMs: number;
+  companionSourcePath?: string;
 };
 
 export type DocListResult = {
@@ -25,7 +25,7 @@ export type DocReadResult = {
   content: string;
   mtimeMs: number;
   size: number;
-  kind: DocKind;
+  kind: "markdown" | "text";
 };
 
 export type DocRawResult = {
@@ -61,39 +61,11 @@ export class DocServiceError extends Error {
   }
 }
 
-const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_LIST_ENTRIES = 2000;
+const READ_ONLY_MESSAGE = "Document viewer is strictly read-only; edits must be executed by Agent.";
 
-const MARKDOWN_EXTENSIONS = new Set([".md", ".mdx", ".markdown"]);
-const PDF_EXTENSIONS = new Set([".pdf"]);
-const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
-const TEXT_EXTENSIONS = new Set([
-  ".txt",
-  ".tex",
-  ".csv",
-  ".tsv",
-  ".json",
-  ".jsonc",
-  ".yaml",
-  ".yml",
-  ".xml",
-  ".html",
-  ".css",
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".py",
-  ".sh",
-  ".toml",
-  ".ini",
-  ".env.example",
-  ".bib",
-  ".rst",
-  ".log",
-]);
+const COMPANION_EXTENSIONS = [".md", ".markdown", ".json", ".tex", ".txt"] as const;
 
 const SKIP_DIRECTORIES = new Set([
   ".git",
@@ -109,14 +81,6 @@ const SKIP_DIRECTORIES = new Set([
   ".playwright-report",
   "test-results",
 ]);
-
-const RAW_MIME_TYPES: Record<string, { mimeType: string; maxBytes: number }> = {
-  ".pdf": { mimeType: "application/pdf", maxBytes: MAX_PDF_BYTES },
-  ".png": { mimeType: "image/png", maxBytes: MAX_IMAGE_BYTES },
-  ".jpg": { mimeType: "image/jpeg", maxBytes: MAX_IMAGE_BYTES },
-  ".jpeg": { mimeType: "image/jpeg", maxBytes: MAX_IMAGE_BYTES },
-  ".webp": { mimeType: "image/webp", maxBytes: MAX_IMAGE_BYTES },
-};
 
 function homeDir(): string {
   return path.resolve(process.env.HOME || os.homedir());
@@ -203,17 +167,7 @@ export function validateWorkspaceDir(dir: string): string {
 }
 
 function extensionOf(fileNameOrPath: string): string {
-  const base = path.basename(fileNameOrPath).toLowerCase();
-  if (base.endsWith(".env.example")) return ".env.example";
-  return path.extname(base).toLowerCase();
-}
-
-function kindForExt(ext: string): DocKind | null {
-  if (MARKDOWN_EXTENSIONS.has(ext)) return "markdown";
-  if (PDF_EXTENSIONS.has(ext)) return "pdf";
-  if (IMAGE_EXTENSIONS.has(ext)) return "image";
-  if (TEXT_EXTENSIONS.has(ext)) return "text";
-  return null;
+  return path.extname(fileNameOrPath).toLowerCase();
 }
 
 function normalizeRelPath(relPath: string): { relPath: string; ext: string } {
@@ -237,10 +191,7 @@ function normalizeRelPath(relPath: string): { relPath: string; ext: string } {
     }
   }
 
-  const normalized = path
-    .normalize(relPath.split("\\").join("/"))
-    .split(path.sep)
-    .join("/");
+  const normalized = path.normalize(relPath.split("\\").join("/")).split(path.sep).join("/");
   if (
     normalized.length === 0 ||
     normalized === "." ||
@@ -261,11 +212,7 @@ type ResolvedPath = {
   realPath: string;
 };
 
-function resolveRel(
-  workspaceRoot: string,
-  relPath: string,
-  opts?: { allowMissing?: boolean },
-): ResolvedPath {
+function resolveRel(workspaceRoot: string, relPath: string): ResolvedPath {
   const root = validateWorkspaceDir(workspaceRoot);
   const normalized = normalizeRelPath(relPath);
   const targetPath = path.resolve(root, normalized.relPath);
@@ -279,9 +226,6 @@ function resolveRel(
     realPath = fs.realpathSync(targetPath);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" && opts?.allowMissing) {
-      return resolveMissingTarget(root, normalized.relPath, normalized.ext, targetPath);
-    }
     if (code === "ENOENT") {
       throw new DocServiceError(404, "not_found", "File not found", {
         path: normalized.relPath,
@@ -306,92 +250,74 @@ function resolveRel(
   return { ...normalized, targetPath, realPath };
 }
 
-function resolveMissingTarget(
-  root: string,
-  relPath: string,
-  ext: string,
-  targetPath: string,
-): ResolvedPath {
-  let probe = targetPath;
-  while (true) {
-    let entry: fs.Stats | null = null;
-    try {
-      entry = fs.lstatSync(probe);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT") {
-        throw new DocServiceError(400, "invalid_path", "Invalid file path", { path: relPath });
-      }
-    }
-    let real: string;
-    try {
-      real = fs.realpathSync(probe);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") {
-        if (entry?.isSymbolicLink()) {
-          throw new DocServiceError(403, "path_escape", "Dangling symlink is not allowed", {
-            path: relPath,
-          });
-        }
-        const parent = path.dirname(probe);
-        if (parent === probe) {
-          throw new DocServiceError(403, "path_escape", "Path escapes workspace", { path: relPath });
-        }
-        probe = parent;
-        continue;
-      }
-      throw new DocServiceError(400, "invalid_path", "Invalid file path", { path: relPath });
-    }
-
-    if (!isInsideOrEqual(real, root)) {
-      throw new DocServiceError(403, "path_escape", "Path escapes workspace", { path: relPath });
-    }
-
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(real);
-    } catch {
-      throw new DocServiceError(404, "not_found", "Parent directory not found", { path: relPath });
-    }
-    if (!stat.isDirectory()) {
-      throw new DocServiceError(400, "invalid_path", "Parent path is not a directory", {
-        path: relPath,
-      });
-    }
-    return { relPath, ext, targetPath, realPath: targetPath };
-  }
+export function resolveSafeFilePath(workspaceRoot: string, relPath: string): string {
+  return resolveRel(workspaceRoot, relPath).realPath;
 }
 
-export function resolveSafeFilePath(
-  workspaceRoot: string,
-  relPath: string,
-  opts?: { allowMissing?: boolean },
-): string {
-  const resolved = resolveRel(workspaceRoot, relPath, opts);
-  return resolved.realPath;
+type CompanionFile = {
+  path: string;
+  name: string;
+  folder: string;
+  stem: string;
+  rank: number;
+};
+
+function splitPdfPath(relPath: string) {
+  const normalized = relPath.split(path.sep).join("/");
+  const index = normalized.lastIndexOf("/");
+  const folder = index < 0 ? "" : normalized.slice(0, index);
+  const name = index < 0 ? normalized : normalized.slice(index + 1);
+  const dot = name.lastIndexOf(".");
+  const stem = (dot > 0 ? name.slice(0, dot) : name).toLowerCase();
+  return { folder, name, stem };
+}
+
+function companionExtensionRank(name: string) {
+  const lower = name.toLowerCase();
+  const index = COMPANION_EXTENSIONS.findIndex((ext) => lower.endsWith(ext));
+  return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+}
+
+function companionForPdf(relPath: string, companions: readonly CompanionFile[]): string | undefined {
+  const target = splitPdfPath(relPath);
+  const matches = companions.filter((entry) => entry.stem === target.stem);
+  if (matches.length === 0) return undefined;
+
+  const sameFolder = matches
+    .filter((entry) => entry.folder.toLowerCase() === target.folder.toLowerCase())
+    .sort((a, b) => a.rank - b.rank || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (sameFolder.length > 0) return sameFolder[0]!.path;
+
+  const ranked = [...matches].sort((a, b) => a.rank - b.rank || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return ranked.length === 1 ? ranked[0]!.path : undefined;
 }
 
 export function listWorkspaceDocs(workspaceRoot: string): DocListResult {
   const root = validateWorkspaceDir(workspaceRoot);
-  const files: DocFileEntry[] = [];
+  const pdfFiles: Array<{ path: string; size: number; mtimeMs: number }> = [];
+  const companions: CompanionFile[] = [];
   let truncated = false;
 
   const includeFile = (fullPath: string, stat: fs.Stats): void => {
-    if (files.length >= MAX_LIST_ENTRIES) {
-      truncated = true;
+    const ext = extensionOf(fullPath);
+    const relPath = path.relative(root, fullPath).split(path.sep).join("/");
+    if (ext === ".pdf") {
+      if (pdfFiles.length >= MAX_LIST_ENTRIES) {
+        truncated = true;
+        return;
+      }
+      pdfFiles.push({ path: relPath, size: stat.size, mtimeMs: stat.mtimeMs });
       return;
     }
-    const ext = extensionOf(fullPath);
-    const kind = kindForExt(ext);
-    if (!kind) return;
-    files.push({
-      path: path.relative(root, fullPath).split(path.sep).join("/"),
-      name: path.basename(fullPath),
-      ext,
-      kind,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
+    const rank = companionExtensionRank(fullPath);
+    if (rank === Number.MAX_SAFE_INTEGER) return;
+    const parts = splitPdfPath(relPath);
+    companions.push({
+      path: relPath,
+      name: parts.name,
+      folder: parts.folder,
+      stem: parts.stem,
+      rank,
     });
   };
 
@@ -405,10 +331,6 @@ export function listWorkspaceDocs(workspaceRoot: string): DocListResult {
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
     for (const entry of entries) {
-      if (files.length >= MAX_LIST_ENTRIES) {
-        truncated = true;
-        return true;
-      }
       const fullPath = path.join(dir, entry.name);
 
       if (entry.isSymbolicLink()) {
@@ -449,56 +371,28 @@ export function listWorkspaceDocs(workspaceRoot: string): DocListResult {
   };
 
   walk(root);
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  pdfFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  const files: DocFileEntry[] = pdfFiles.map((entry) => {
+    const companionSourcePath = companionForPdf(entry.path, companions);
+    return {
+      path: entry.path,
+      name: path.posix.basename(entry.path),
+      ext: ".pdf",
+      kind: "pdf",
+      size: entry.size,
+      mtimeMs: entry.mtimeMs,
+      ...(companionSourcePath ? { companionSourcePath } : {}),
+    };
+  });
+
   return { directory: root, files, truncated };
-}
-
-export function readWorkspaceDoc(workspaceRoot: string, relPath: string): DocReadResult {
-  const resolved = resolveRel(workspaceRoot, relPath);
-  const kind = kindForExt(resolved.ext);
-  if (kind !== "markdown" && kind !== "text") {
-    throw new DocServiceError(415, "unsupported_type", "Only Markdown and text files can be read", {
-      path: resolved.relPath,
-    });
-  }
-
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(resolved.realPath);
-  } catch {
-    throw new DocServiceError(404, "not_found", "File not found", { path: resolved.relPath });
-  }
-  if (!stat.isFile()) {
-    throw new DocServiceError(400, "not_a_file", "Target is not a file", { path: resolved.relPath });
-  }
-  if (stat.size > MAX_TEXT_BYTES) {
-    throw new DocServiceError(413, "too_large", "File exceeds 2 MB text limit", {
-      path: resolved.relPath,
-      size: stat.size,
-    });
-  }
-
-  const buffer = fs.readFileSync(resolved.realPath);
-  if (buffer.includes(0)) {
-    throw new DocServiceError(415, "binary_file", "Binary files are not supported", {
-      path: resolved.relPath,
-    });
-  }
-
-  return {
-    path: resolved.relPath,
-    content: buffer.toString("utf8"),
-    mtimeMs: stat.mtimeMs,
-    size: stat.size,
-    kind,
-  };
 }
 
 export function readWorkspaceRaw(workspaceRoot: string, relPath: string): DocRawResult {
   const resolved = resolveRel(workspaceRoot, relPath);
-  const raw = RAW_MIME_TYPES[resolved.ext];
-  if (!raw) {
-    throw new DocServiceError(415, "unsupported_type", "Unsupported raw file type", {
+  if (resolved.ext !== ".pdf") {
+    throw new DocServiceError(415, "unsupported_type", "Only PDF files can be viewed", {
       path: resolved.relPath,
     });
   }
@@ -512,7 +406,7 @@ export function readWorkspaceRaw(workspaceRoot: string, relPath: string): DocRaw
   if (!stat.isFile()) {
     throw new DocServiceError(400, "not_a_file", "Target is not a file", { path: resolved.relPath });
   }
-  if (stat.size > raw.maxBytes) {
+  if (stat.size > MAX_PDF_BYTES) {
     throw new DocServiceError(413, "too_large", "File exceeds raw size limit", {
       path: resolved.relPath,
       size: stat.size,
@@ -522,102 +416,21 @@ export function readWorkspaceRaw(workspaceRoot: string, relPath: string): DocRaw
   return {
     path: resolved.relPath,
     filePath: resolved.realPath,
-    mimeType: raw.mimeType,
+    mimeType: "application/pdf",
     mtimeMs: stat.mtimeMs,
     size: stat.size,
   };
 }
 
+export function readWorkspaceDoc(_workspaceRoot: string, _relPath: string): DocReadResult {
+  throw new DocServiceError(405, "read_only", READ_ONLY_MESSAGE);
+}
+
 export function writeWorkspaceDoc(
-  workspaceRoot: string,
-  relPath: string,
-  content: string,
-  opts?: DocWriteOptions,
+  _workspaceRoot: string,
+  _relPath: string,
+  _content: string,
+  _opts?: DocWriteOptions,
 ): DocWriteResult {
-  if (typeof content !== "string") {
-    throw new DocServiceError(400, "invalid_content", "Document content must be a string");
-  }
-  const byteLength = Buffer.byteLength(content, "utf8");
-  if (byteLength > MAX_TEXT_BYTES) {
-    throw new DocServiceError(413, "too_large", "Document exceeds 2 MB text limit", {
-      size: byteLength,
-    });
-  }
-
-  const resolved = resolveRel(workspaceRoot, relPath, { allowMissing: true });
-  const kind = kindForExt(resolved.ext);
-  if (kind !== "markdown" && kind !== "text") {
-    throw new DocServiceError(415, "unsupported_type", "Only Markdown and text files can be written", {
-      path: resolved.relPath,
-    });
-  }
-
-  let existing: fs.Stats | null = null;
-  try {
-    existing = fs.statSync(resolved.targetPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") {
-      throw new DocServiceError(400, "invalid_path", "Target file is not accessible", {
-        path: resolved.relPath,
-      });
-    }
-  }
-  if (existing && !existing.isFile()) {
-    throw new DocServiceError(400, "not_a_file", "Target is not a file", {
-      path: resolved.relPath,
-    });
-  }
-
-  if (
-    existing &&
-    opts?.force !== true &&
-    typeof opts?.expectedMtimeMs === "number" &&
-    Math.abs(existing.mtimeMs - opts.expectedMtimeMs) > 1
-  ) {
-    throw new DocServiceError(409, "conflict", "File changed on disk since last load", {
-      currentMtimeMs: existing.mtimeMs,
-      expectedMtimeMs: opts.expectedMtimeMs,
-    });
-  }
-
-  const parent = path.dirname(resolved.targetPath);
-  try {
-    fs.mkdirSync(parent, { recursive: true });
-  } catch {
-    throw new DocServiceError(400, "invalid_path", "Unable to prepare parent directory", {
-      path: resolved.relPath,
-    });
-  }
-
-  const tmpPath = path.join(parent, `.openbio-doc-tmp-${process.pid}-${randomBytes(8).toString("hex")}`);
-  try {
-    fs.writeFileSync(tmpPath, content, { encoding: "utf8", flag: "wx" });
-    fs.renameSync(tmpPath, resolved.targetPath);
-  } catch (error) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // Best effort cleanup of temp file.
-    }
-    if (error instanceof DocServiceError) throw error;
-    throw new DocServiceError(500, "write_failed", "Unable to save document", {
-      path: resolved.relPath,
-    });
-  }
-
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(resolved.targetPath);
-  } catch {
-    throw new DocServiceError(500, "write_failed", "Saved file could not be verified", {
-      path: resolved.relPath,
-    });
-  }
-
-  return {
-    path: resolved.relPath,
-    mtimeMs: stat.mtimeMs,
-    size: stat.size,
-  };
+  throw new DocServiceError(405, "read_only", READ_ONLY_MESSAGE);
 }

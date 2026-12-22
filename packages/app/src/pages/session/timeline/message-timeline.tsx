@@ -79,6 +79,7 @@ import {
 } from "@/openbio/meeting-minutes"
 import { MeetingRecordingUserBubble } from "@/openbio/meeting-recording-bubble"
 import { parseHuddlePromptMessage } from "@/openbio/huddle-orchestrator"
+import { stripOpenDocDirectives } from "@/openbio/doc-client"
 import { autoSpeak, autoSpeakAgentIdFor, createAutoSpeakTracker, speakMessage } from "@/openbio/voice-state"
 import { VoiceListenButton } from "@/openbio/voice-listen-button"
 import {
@@ -1252,6 +1253,16 @@ export function MessageTimeline(props: {
       if (!current) return ""
       return cleanAssistantText(getMsgParts(current.id))
     })
+    const displayPart = createMemo(() => {
+      const current = part()
+      const currentMessage = message()
+      if (!current || !currentMessage || currentMessage.role !== "assistant" || current.type !== "text") {
+        return current
+      }
+      const text = stripOpenDocDirectives(current.text ?? "")
+      if (text === current.text) return current
+      return { ...current, text }
+    })
 
     return (
       <>
@@ -1284,7 +1295,7 @@ export function MessageTimeline(props: {
                   when={taskMember()}
                   fallback={
                     <MessagePart
-                      part={part()}
+                      part={displayPart()!}
                       message={message()}
                       showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
                       turnDurationMs={turnDurationMs(row().userMessageID)}

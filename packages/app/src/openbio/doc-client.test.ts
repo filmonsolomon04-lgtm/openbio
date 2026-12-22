@@ -1,114 +1,244 @@
 import { describe, expect, test } from "bun:test"
 import {
-  DOC_PROMPT_SELECTION_LIMIT,
-  findCompanionSourceFile,
-  formatDocPromptBridge,
-  type WorkspaceDocEntry,
-  type WorkspaceDocKind,
+  createAutoOpenDocTracker,
+  extractOpenDocDirectives,
+  formatPdfPromptBridge,
+  resolveRequestedPdfPath,
+  stripOpenDocDirectives,
+  type WorkspacePdfEntry,
 } from "./doc-client"
+import {
+  closePdfTabState,
+  collapseWorkbenchState,
+  openPdfTabState,
+  selectPdfTabState,
+  type PdfTabState,
+} from "./doc-state"
 
-function entry(path: string, kind: WorkspaceDocKind): WorkspaceDocEntry {
+function pdf(path: string, companionSourcePath?: string): WorkspacePdfEntry {
   const name = path.split("/").at(-1) ?? path
-  const dot = name.lastIndexOf(".")
   return {
     path,
     name,
-    ext: dot >= 0 ? name.slice(dot).toLowerCase() : "",
-    kind,
-    size: 12,
+    ext: ".pdf",
+    kind: "pdf",
+    size: 120,
     mtimeMs: 1000,
+    ...(companionSourcePath ? { companionSourcePath } : {}),
   }
 }
 
-describe("findCompanionSourceFile", () => {
-  test("prefers .md over .json over .txt in the same directory", () => {
-    const pdf = "regulatory/pind_briefing.pdf"
-    const files = [
-      entry("regulatory/pind_briefing.txt", "text"),
-      entry("regulatory/pind_briefing.json", "text"),
-      entry("regulatory/pind_briefing.md", "markdown"),
-    ]
-    expect(findCompanionSourceFile(pdf, files)?.path).toBe("regulatory/pind_briefing.md")
-    expect(findCompanionSourceFile(pdf, files.filter((file) => !file.path.endsWith(".md")))?.path).toBe(
-      "regulatory/pind_briefing.json",
-    )
-    expect(
-      findCompanionSourceFile(
-        pdf,
-        files.filter((file) => file.path.endsWith(".txt")),
-      )?.path,
-    ).toBe("regulatory/pind_briefing.txt")
+describe("extractOpenDocDirectives", () => {
+  test("extracts safe relative PDF and companion paths", () => {
+    const text = [
+      "Opening the briefing [[OPEN_DOC: drafts/pind_meeting_request.pdf]].",
+      "Companion [[OPEN_DOC: docs/briefing.md]] and spaced [[ OPEN_DOC : regulatory/plan.pdf ]]",
+    ].join("\n")
+    expect(extractOpenDocDirectives(text)).toEqual([
+      "drafts/pind_meeting_request.pdf",
+      "docs/briefing.md",
+      "regulatory/plan.pdf",
+    ])
+    expect(extractOpenDocDirectives("No directive here.")).toEqual([])
   })
 
-  test("falls back to a unique matching source elsewhere and ignores ambiguous or non-PDF paths", () => {
-    const files = [entry("archive/pind_briefing.md", "markdown"), entry("notes/other.md", "markdown")]
-    expect(findCompanionSourceFile("drafts/pind_briefing.pdf", files)?.path).toBe("archive/pind_briefing.md")
-
-    const ambiguous = [entry("archive/pind_briefing.md", "markdown"), entry("drafts/pind_briefing.md", "markdown")]
-    expect(findCompanionSourceFile("regulatory/pind_briefing.pdf", ambiguous)).toBeUndefined()
-    expect(findCompanionSourceFile("regulatory/pind_briefing.md", files)).toBeUndefined()
-    expect(findCompanionSourceFile("regulatory/PIND_BRIEFING.PDF", files)?.path).toBe("archive/pind_briefing.md")
+  test("rejects empty, traversal, absolute, remote, NUL, and .git paths", () => {
+    const text = [
+      "[[OPEN_DOC: ]]",
+      "[[OPEN_DOC: ../outside.pdf]]",
+      "[[OPEN_DOC: docs/../outside.pdf]]",
+      "[[OPEN_DOC: /etc/passwd.pdf]]",
+      "[[OPEN_DOC: http://evil.example/a.pdf]]",
+      "[[OPEN_DOC: https://evil.example/a.pdf]]",
+      "[[OPEN_DOC: docs/bad\u0000name.pdf]]",
+      "[[OPEN_DOC: .git/config.pdf]]",
+      "[[OPEN_DOC: ok/valid.pdf]]",
+    ].join("\n")
+    expect(extractOpenDocDirectives(text)).toEqual(["ok/valid.pdf"])
   })
 })
 
-describe("formatDocPromptBridge", () => {
-  test("formats a Plan review prompt with path and selected passage", () => {
-    const prompt = formatDocPromptBridge({
+describe("stripOpenDocDirectives", () => {
+  test("removes directives and collapses leftover blank lines", () => {
+    const text = "Here is the summary.\n\n[[OPEN_DOC: drafts/pind_meeting_request.pdf]]\n\nKeep this line."
+    const cleaned = stripOpenDocDirectives(text)
+    expect(cleaned).toBe("Here is the summary.\n\nKeep this line.")
+    expect(cleaned).not.toContain("OPEN_DOC")
+    expect(stripOpenDocDirectives("[[OPEN_DOC: only.pdf]]")).toBe("")
+    expect(stripOpenDocDirectives("Feedback [[OPEN_DOC: a.pdf]] ready.")).toBe("Feedback ready.")
+  })
+})
+
+describe("resolveRequestedPdfPath", () => {
+  const files = [
+    pdf("drafts/pind_meeting_request.pdf", "drafts/pind_meeting_request.md"),
+    pdf("regulatory/pind_briefing.pdf", "regulatory/pind_briefing.md"),
+    pdf("archive/source_only.pdf"),
+    pdf("one/a.pdf"),
+    pdf("two/a.pdf"),
+  ]
+
+  test("matches exact path, .md companion fallback, and unique case-insensitive basename", () => {
+    expect(resolveRequestedPdfPath("regulatory/pind_briefing.pdf", files)).toBe("regulatory/pind_briefing.pdf")
+    expect(resolveRequestedPdfPath("regulatory/pind_briefing.md", files)).toBe("regulatory/pind_briefing.pdf")
+    expect(resolveRequestedPdfPath("./archive/source_only.pdf", files)).toBe("archive/source_only.pdf")
+    expect(resolveRequestedPdfPath("REGULATORY/PIND_BRIEFING.PDF", files)).toBe("regulatory/pind_briefing.pdf")
+  })
+
+  test("returns undefined for ambiguous or unsafe requests", () => {
+    expect(resolveRequestedPdfPath("a.pdf", files)).toBeUndefined()
+    expect(resolveRequestedPdfPath("../outside.pdf", files)).toBeUndefined()
+    expect(resolveRequestedPdfPath("https://evil.example/a.pdf", files)).toBeUndefined()
+    expect(resolveRequestedPdfPath("missing.pdf", files)).toBeUndefined()
+  })
+})
+
+describe("createAutoOpenDocTracker", () => {
+  test("ignores seeded history, claims new directives once, and never fires in Chat mode", () => {
+    const tracker = createAutoOpenDocTracker()
+    tracker.prime("s1", ["old-1"])
+    expect(tracker.isPrimed("s1")).toBe(true)
+    expect(
+      tracker.claim({
+        sessionID: "s1",
+        messageID: "old-1",
+        completed: true,
+        text: "[[OPEN_DOC: drafts/old.pdf]]",
+        mode: "plan",
+      }),
+    ).toBe(false)
+
+    expect(
+      tracker.claim({
+        sessionID: "s1",
+        messageID: "new-1",
+        completed: true,
+        text: "Opening [[OPEN_DOC: drafts/pind_meeting_request.pdf]]",
+        mode: "agent",
+      }),
+    ).toBe(true)
+    expect(tracker.lastOpened("s1")).toBe("drafts/pind_meeting_request.pdf")
+    expect(
+      tracker.claim({
+        sessionID: "s1",
+        messageID: "new-1",
+        completed: true,
+        text: "Opening [[OPEN_DOC: drafts/pind_meeting_request.pdf]]",
+        mode: "plan",
+      }),
+    ).toBe(false)
+
+    expect(
+      tracker.claim({
+        sessionID: "s1",
+        messageID: "chat-1",
+        completed: true,
+        text: "[[OPEN_DOC: drafts/pind_meeting_request.pdf]]",
+        mode: "chat",
+      }),
+    ).toBe(false)
+    expect(
+      tracker.claim({
+        sessionID: "s1",
+        messageID: "chat-1",
+        completed: true,
+        text: "[[OPEN_DOC: drafts/pind_meeting_request.pdf]]",
+        mode: "plan",
+      }),
+    ).toBe(false)
+
+    tracker.ignore("s1", "ignored-1")
+    expect(
+      tracker.claim({
+        sessionID: "s1",
+        messageID: "ignored-1",
+        completed: true,
+        text: "[[OPEN_DOC: drafts/pind_meeting_request.pdf]]",
+        mode: "plan",
+      }),
+    ).toBe(false)
+    expect(
+      tracker.claim({
+        sessionID: "s1",
+        messageID: "new-2",
+        completed: true,
+        text: "[[OPEN_DOC: regulatory/pind_briefing.pdf]]",
+        mode: "plan",
+      }),
+    ).toBe(true)
+    expect(tracker.lastOpened("s1")).toBe("regulatory/pind_briefing.pdf")
+  })
+})
+
+describe("formatPdfPromptBridge", () => {
+  test("formats Plan suggestions with the PDF and companion source", () => {
+    const prompt = formatPdfPromptBridge({
       action: "plan",
-      path: "docs/briefing.md",
-      kind: "markdown",
-      selection: "The endpoint was met.",
+      pdfPath: "regulatory/pind_briefing.pdf",
+      companionSourcePath: "regulatory/pind_briefing.md",
     })
-    expect(prompt).toContain("@docs/briefing.md")
+    expect(prompt).toContain("@regulatory/pind_briefing.pdf")
+    expect(prompt).toContain("Source file: @regulatory/pind_briefing.md")
     expect(prompt).toContain("Plan mode")
-    expect(prompt).toContain("The endpoint was met.")
   })
 
-  test("formats a Plan review for a PDF with companion source and Agent editing of the source", () => {
-    const plan = formatDocPromptBridge({
-      action: "plan",
-      path: "regulatory/pind_briefing.pdf",
-      kind: "pdf",
-      companionSourcePath: "regulatory/pind_briefing.md",
-    })
-    expect(plan).toContain("@regulatory/pind_briefing.pdf")
-    expect(plan).toContain("@regulatory/pind_briefing.md")
-
-    const agent = formatDocPromptBridge({
+  test("formats Agent edits against the companion source and recompile target", () => {
+    const prompt = formatPdfPromptBridge({
       action: "agent",
-      path: "regulatory/pind_briefing.pdf",
-      kind: "pdf",
+      pdfPath: "regulatory/pind_briefing.pdf",
       companionSourcePath: "regulatory/pind_briefing.md",
-      selection: "Update section 2.1",
     })
-    expect(agent).toContain("@regulatory/pind_briefing.md")
-    expect(agent).not.toContain("@regulatory/pind_briefing.pdf")
-    expect(agent).toContain("binary PDF")
-    expect(agent).toContain("Update section 2.1")
+    expect(prompt).toContain("@regulatory/pind_briefing.md")
+    expect(prompt).not.toContain("@regulatory/pind_briefing.pdf")
+    expect(prompt).toContain("recompile regulatory/pind_briefing.pdf")
+    expect(prompt).toContain("Never overwrite")
   })
 
-  test("formats a non-destructive Agent draft instruction for an external PDF without a companion source", () => {
-    const prompt = formatDocPromptBridge({
+  test("instructs Agent not to overwrite a PDF without companion source", () => {
+    const prompt = formatPdfPromptBridge({
       action: "agent",
-      path: "downloads/published_label.pdf",
-      kind: "pdf",
+      pdfPath: "downloads/published_label.pdf",
     })
     expect(prompt).toContain("downloads/published_label.pdf")
-    expect(prompt).toContain("do not overwrite")
-    expect(prompt).toContain("binary PDF")
+    expect(prompt).toContain("Do not overwrite")
     expect(prompt).toContain("downloads/published_label.md")
   })
+})
 
-  test("caps selected passages safely and references editable Markdown in Agent mode", () => {
-    const longSelection = "x".repeat(DOC_PROMPT_SELECTION_LIMIT + 500)
-    const prompt = formatDocPromptBridge({
-      action: "agent",
-      path: "docs/notes.md",
-      kind: "markdown",
-      selection: longSelection,
-    })
-    expect(prompt).toContain("@docs/notes.md")
-    expect(prompt).toContain("selection truncated")
-    expect(prompt.length).toBeLessThan(longSelection.length + 500)
+describe("multi-tab PDF workbench state transitions", () => {
+  const initial: PdfTabState = { open: false, tabs: [], activeTab: null, splitWidthPct: 46 }
+
+  test("opens multiple tabs, switches active tab, closes one tab, and collapses without losing tabs", () => {
+    const first = openPdfTabState(initial, "regulatory/a.pdf")
+    const second = openPdfTabState(first, "regulatory/b.pdf")
+    expect(second.open).toBe(true)
+    expect(second.tabs).toEqual(["regulatory/a.pdf", "regulatory/b.pdf"])
+    expect(second.activeTab).toBe("regulatory/b.pdf")
+    expect(openPdfTabState(second, "regulatory/a.pdf").tabs).toEqual([
+      "regulatory/a.pdf",
+      "regulatory/b.pdf",
+    ])
+
+    const switched = selectPdfTabState(second, "regulatory/a.pdf")
+    expect(switched.activeTab).toBe("regulatory/a.pdf")
+    expect(switched.tabs).toEqual(["regulatory/a.pdf", "regulatory/b.pdf"])
+
+    const closed = closePdfTabState(switched, "regulatory/a.pdf")
+    expect(closed.tabs).toEqual(["regulatory/b.pdf"])
+    expect(closed.activeTab).toBe("regulatory/b.pdf")
+    expect(closed.open).toBe(true)
+
+    const closedInactive = closePdfTabState(second, "regulatory/a.pdf")
+    expect(closedInactive.tabs).toEqual(["regulatory/b.pdf"])
+    expect(closedInactive.activeTab).toBe("regulatory/b.pdf")
+
+    const collapsed = collapseWorkbenchState(second)
+    expect(collapsed.open).toBe(false)
+    expect(collapsed.tabs).toEqual(["regulatory/a.pdf", "regulatory/b.pdf"])
+    expect(collapsed.activeTab).toBe("regulatory/b.pdf")
+
+    const empty = closePdfTabState(closed, "regulatory/b.pdf")
+    expect(empty.tabs).toEqual([])
+    expect(empty.activeTab).toBeNull()
   })
 })

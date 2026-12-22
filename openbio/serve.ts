@@ -7,13 +7,7 @@ import {
   voiceWorker,
   type VoiceAgent,
 } from "./voice/worker-client";
-import {
-  DocServiceError,
-  listWorkspaceDocs,
-  readWorkspaceDoc,
-  readWorkspaceRaw,
-  writeWorkspaceDoc,
-} from "./doc/doc-service";
+import { DocServiceError, listWorkspaceDocs, readWorkspaceRaw } from "./doc/doc-service";
 
 const distDir = path.resolve(import.meta.dir, "../packages/app/dist");
 const pwFile = path.join(process.env.HOME || "", "Projects/openbio-workspace/.openbio-password");
@@ -85,55 +79,10 @@ function docRawFilename(filePath: string): string {
   return name.replace(/["\\\r\n]/g, "_") || "document";
 }
 
-async function handleDocWrite(req: Request): Promise<Response> {
-  let rawBody: unknown;
-  try {
-    rawBody = await req.json();
-  } catch {
-    return jsonResponse({ error: "invalid_json", message: "Invalid JSON body" }, 400);
-  }
-  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
-    return jsonResponse({ error: "invalid_body", message: "JSON body must be an object" }, 400);
-  }
-  const body = rawBody as Record<string, unknown>;
-  if (typeof body.directory !== "string") {
-    return jsonResponse({ error: "invalid_request", message: "directory must be a string" }, 400);
-  }
-  if (typeof body.path !== "string") {
-    return jsonResponse({ error: "invalid_request", message: "path must be a string" }, 400);
-  }
-  if (typeof body.content !== "string") {
-    return jsonResponse({ error: "invalid_request", message: "content must be a string" }, 400);
-  }
+const DOC_READ_ONLY_MESSAGE = "Document viewer is strictly read-only; edits must be executed by Agent.";
 
-  let expectedMtimeMs: number | undefined;
-  if (body.expectedMtimeMs !== undefined) {
-    if (typeof body.expectedMtimeMs !== "number" || !Number.isFinite(body.expectedMtimeMs)) {
-      return jsonResponse(
-        { error: "invalid_request", message: "expectedMtimeMs must be a finite number" },
-        400,
-      );
-    }
-    expectedMtimeMs = body.expectedMtimeMs;
-  }
-
-  let force: boolean | undefined;
-  if (body.force !== undefined) {
-    if (typeof body.force !== "boolean") {
-      return jsonResponse({ error: "invalid_request", message: "force must be a boolean" }, 400);
-    }
-    force = body.force;
-  }
-
-  try {
-    const result = writeWorkspaceDoc(body.directory, body.path, body.content, {
-      expectedMtimeMs,
-      force,
-    });
-    return jsonResponse({ ok: true, ...result });
-  } catch (error) {
-    return docErrorResponse(error);
-  }
+function docReadOnlyResponse(): Response {
+  return jsonResponse({ error: "read_only", message: DOC_READ_ONLY_MESSAGE }, 405);
 }
 
 async function handleVoiceStatus(): Promise<Response> {
@@ -404,23 +353,8 @@ Bun.serve({
         }
       }
 
-      if (url.pathname === "/api/openbio/doc/read") {
-        if (req.method !== "GET") {
-          return jsonResponse(
-            { error: "method_not_allowed", message: "Method not allowed" },
-            405,
-            { Allow: "GET" },
-          );
-        }
-        try {
-          const result = readWorkspaceDoc(
-            url.searchParams.get("directory") || "",
-            url.searchParams.get("path") || "",
-          );
-          return jsonResponse({ ok: true, ...result });
-        } catch (error) {
-          return docErrorResponse(error);
-        }
+      if (url.pathname === "/api/openbio/doc/read" || url.pathname === "/api/openbio/doc/write") {
+        return docReadOnlyResponse();
       }
 
       if (url.pathname === "/api/openbio/doc/raw") {
@@ -444,23 +378,13 @@ Bun.serve({
               "Content-Length": String(bytes.byteLength),
               "Content-Disposition": `inline; filename="${docRawFilename(result.path)}"`,
               "X-Content-Type-Options": "nosniff",
+              "X-OpenBio-Doc-Mtime": String(result.mtimeMs),
               "Cache-Control": "no-store",
             },
           });
         } catch (error) {
           return docErrorResponse(error);
         }
-      }
-
-      if (url.pathname === "/api/openbio/doc/write") {
-        if (req.method !== "POST") {
-          return jsonResponse(
-            { error: "method_not_allowed", message: "Method not allowed" },
-            405,
-            { Allow: "POST" },
-          );
-        }
-        return handleDocWrite(req);
       }
 
       return jsonResponse({ error: "not_found", message: "Not found" }, 404);

@@ -12,7 +12,6 @@ REPO="$(cd "$CHECK_DIR/../.." && pwd)"
 WS="$HOME/Projects/openbio-workspace"
 PW_FILE="$WS/.openbio-password"
 API="http://127.0.0.1:4444"
-NODE_AND_BUN_PATH="$PATH"
 
 mkdir -p "$WS"
 if [ ! -f "$PW_FILE" ]; then
@@ -47,15 +46,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Fixtures.
-printf '# Stage 1 Fixture\n\nNonce: %s\n' "$RUN_NONCE" > "$SCRATCH/docs/notes.md"
-printf 'plain text fixture\n' > "$SCRATCH/docs/data.txt"
+# Fixtures: PDFs with and without companion sources, plus non-PDF files that must not be listed.
 printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%%%EOF\n' > "$SCRATCH/docs/paper.pdf"
+printf '# Paper source\n\nNonce %s\n' "$RUN_NONCE" > "$SCRATCH/docs/paper.md"
+printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%%%EOF\n' > "$SCRATCH/docs/briefing.pdf"
+printf '{"section":"CMC"}\n' > "$SCRATCH/docs/briefing.json"
+printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%%%EOF\n' > "$SCRATCH/docs/plain.pdf"
+printf '# Notes should not be listed\n' > "$SCRATCH/docs/notes.md"
+printf 'plain text fixture\n' > "$SCRATCH/docs/data.txt"
 printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n' > "$SCRATCH/docs/vector.svg"
 printf '<html><body>no</body></html>\n' > "$SCRATCH/docs/page.html"
 printf 'hidden\n' > "$SCRATCH/docs/ignore.bin"
-printf '# outside\n' > "$OUTSIDE/outside.md"
-ln -s "$OUTSIDE/outside.md" "$SCRATCH/escape.md"
+printf '%%PDF-1.4\noutside\n%%%%EOF\n' > "$OUTSIDE/outside.pdf"
+ln -s "$OUTSIDE/outside.pdf" "$SCRATCH/escape.pdf"
 ln -s "$OUTSIDE" "$SCRATCH/escape-dir"
 
 # Row 1: unit tests.
@@ -89,11 +92,13 @@ try:
 except Exception:
     print("0")
     raise SystemExit(0)
-print("1" if isinstance(data, dict) and isinstance(data.get("files"), list) else "0")
+files = data.get("files") if isinstance(data, dict) else None
+pdf_only = isinstance(files, list) and all(isinstance(item, dict) and item.get("kind") == "pdf" and str(item.get("path", "")).lower().endswith(".pdf") for item in files)
+print("1" if pdf_only else "0")
 PY
 )
   if [ "$probe_ok" != "1" ]; then
-    fail "port 4444 already serves an OpenBio server without the updated /api/openbio/doc/list route (HTTP ${probe_code:-000}); restart that pre-existing server before running this check"
+    fail "port 4444 already serves an OpenBio server without the updated PDF-only /api/openbio/doc/list route (HTTP ${probe_code:-000}); restart that pre-existing server before running this check"
     printf 'OVERALL: FAIL\n'
     exit 1
   fi
@@ -147,22 +152,17 @@ else
   fail "auth & CSRF guard: missing Basic Auth=401, missing X-OpenBio-Doc=403, wrong X-OpenBio-Doc=403 (no_auth=${no_auth_code:-none}, no_csrf=${no_csrf_code:-none}, wrong_csrf=${wrong_csrf_code:-none})"
 fi
 
-# Row 3: list and read fixture.
+# Row 3: PDF-only listing with companion source detection.
 list_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
   -H "X-OpenBio-Doc: 1" -G --data-urlencode "directory=$SCRATCH" \
   -o "$TMP/list.json" -w "%{http_code}" "$API/api/openbio/doc/list" 2>/dev/null || true)
-read_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
-  -H "X-OpenBio-Doc: 1" -G --data-urlencode "directory=$SCRATCH" \
-  --data-urlencode "path=docs/notes.md" \
-  -o "$TMP/read.json" -w "%{http_code}" "$API/api/openbio/doc/read" 2>/dev/null || true)
 
-row3_reason=$(python3 - "$TMP/list.json" "$list_code" "$TMP/read.json" "$read_code" "$RUN_NONCE" <<'PY'
+row3_reason=$(python3 - "$TMP/list.json" "$list_code" <<'PY'
 import json
 import sys
 
-list_path, list_code, read_path, read_code, nonce = sys.argv[1:6]
+list_path, list_code = sys.argv[1:3]
 errors = []
-
 if list_code != "200":
     errors.append(f"list HTTP {list_code}")
 else:
@@ -173,172 +173,74 @@ else:
         if not isinstance(files, list):
             errors.append("list files missing")
         else:
+            paths = sorted(entry.get("path") for entry in files if isinstance(entry, dict))
+            expected = ["docs/briefing.pdf", "docs/paper.pdf", "docs/plain.pdf"]
+            if paths != expected:
+                errors.append(f"PDF-only paths mismatch: {paths}")
             by_path = {entry.get("path"): entry for entry in files if isinstance(entry, dict)}
-            for expected in ("docs/notes.md", "docs/data.txt", "docs/paper.pdf"):
-                if expected not in by_path:
-                    errors.append(f"list missing {expected}")
-            if by_path.get("docs/notes.md", {}).get("kind") != "markdown":
-                errors.append("notes.md kind != markdown")
-            if by_path.get("docs/data.txt", {}).get("kind") != "text":
-                errors.append("data.txt kind != text")
-            if by_path.get("docs/paper.pdf", {}).get("kind") != "pdf":
-                errors.append("paper.pdf kind != pdf")
-            if "docs/ignore.bin" in by_path:
-                errors.append("binary file listed")
+            for path, entry in by_path.items():
+                if entry.get("kind") != "pdf" or entry.get("ext") != ".pdf":
+                    errors.append(f"{path} kind/ext not pdf")
+            if by_path.get("docs/paper.pdf", {}).get("companionSourcePath") != "docs/paper.md":
+                errors.append("paper.pdf companionSourcePath != docs/paper.md")
+            if by_path.get("docs/briefing.pdf", {}).get("companionSourcePath") != "docs/briefing.json":
+                errors.append("briefing.pdf companionSourcePath != docs/briefing.json")
+            if "companionSourcePath" in by_path.get("docs/plain.pdf", {}):
+                errors.append("plain.pdf should not have a companion source")
+            for forbidden in ("docs/notes.md", "docs/data.txt", "docs/vector.svg", "docs/page.html", "docs/ignore.bin"):
+                if forbidden in by_path:
+                    errors.append(f"non-PDF listed: {forbidden}")
     except Exception as error:
         errors.append(f"list invalid JSON: {error}")
-
-if read_code != "200":
-    errors.append(f"read HTTP {read_code}")
-else:
-    try:
-        with open(read_path, encoding="utf-8") as handle:
-            data = json.load(handle)
-        content = str(data.get("content") or "")
-        if "Stage 1 Fixture" not in content or nonce not in content:
-            errors.append("read content missing fixture text/nonce")
-        if data.get("path") != "docs/notes.md" or data.get("kind") != "markdown":
-            errors.append(f"read path/kind mismatch: {data.get('path')!r}/{data.get('kind')!r}")
-    except Exception as error:
-        errors.append(f"read invalid JSON: {error}")
 
 print("ok" if not errors else "; ".join(errors[:6]))
 PY
 )
 if [ "$row3_reason" = "ok" ]; then
-  pass "list & read: GET /doc/list returns fixture files with kinds and skips binaries; GET /doc/read returns expected Markdown fixture"
+  pass "PDF-only listing & companion source detection: GET /doc/list returns only PDFs with companionSourcePath for .md/.json sources"
 else
-  fail "list & read: GET /doc/list returns fixture files with kinds and skips binaries; GET /doc/read returns expected Markdown fixture (${row3_reason:-no result})"
+  fail "PDF-only listing & companion source detection: GET /doc/list returns only PDFs with companionSourcePath for .md/.json sources (${row3_reason:-no result})"
 fi
 
-# Row 4: atomic write, 409 conflict, force succeeds.
-python3 - "$TMP/write1.json" "Version one ${RUN_NONCE}\n" "$SCRATCH" <<'PY'
-import json
-import sys
-
-path, content, directory = sys.argv[1:4]
-with open(path, "w", encoding="utf-8") as handle:
-    json.dump({"directory": directory, "path": "docs/draft.md", "content": content}, handle)
-PY
-write1_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
-  -H "Content-Type: application/json" -H "X-OpenBio-Doc: 1" \
-  -H "Origin: http://127.0.0.1:4444" \
-  -o "$TMP/write1_resp.json" -w "%{http_code}" \
-  --data-binary @"$TMP/write1.json" "$API/api/openbio/doc/write" 2>/dev/null || true)
-
-mtime1=$(python3 - "$TMP/write1_resp.json" <<'PY'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as handle:
-        print(json.load(handle).get("mtimeMs"))
-except Exception:
-    print("")
-PY
-)
-
-stale_mtime=$(python3 - "$mtime1" <<'PY'
-import sys
-
-try:
-    print(float(sys.argv[1]) - 5000)
-except Exception:
-    print("0")
-PY
-)
-
-python3 - "$TMP/write2.json" "$SCRATCH" "$stale_mtime" "Version two ${RUN_NONCE}\n" "false" <<'PY'
-import json
-import sys
-
-path, directory, expected, content, force = sys.argv[1:6]
-with open(path, "w", encoding="utf-8") as handle:
-    json.dump(
-        {
-            "directory": directory,
-            "path": "docs/draft.md",
-            "content": content,
-            "expectedMtimeMs": float(expected),
-            "force": force == "true",
-        },
-        handle,
-    )
-PY
-write2_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
-  -H "Content-Type: application/json" -H "X-OpenBio-Doc: 1" \
-  -H "Origin: http://127.0.0.1:4444" \
-  -o "$TMP/write2_resp.json" -w "%{http_code}" \
-  --data-binary @"$TMP/write2.json" "$API/api/openbio/doc/write" 2>/dev/null || true)
-
-python3 - "$TMP/write3.json" "$SCRATCH" "$stale_mtime" "Version three ${RUN_NONCE}\n" "true" <<'PY'
-import json
-import sys
-
-path, directory, expected, content, force = sys.argv[1:6]
-with open(path, "w", encoding="utf-8") as handle:
-    json.dump(
-        {
-            "directory": directory,
-            "path": "docs/draft.md",
-            "content": content,
-            "expectedMtimeMs": float(expected),
-            "force": force == "true",
-        },
-        handle,
-    )
-PY
-write3_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
-  -H "Content-Type: application/json" -H "X-OpenBio-Doc: 1" \
-  -H "Origin: http://127.0.0.1:4444" \
-  -o "$TMP/write3_resp.json" -w "%{http_code}" \
-  --data-binary @"$TMP/write3.json" "$API/api/openbio/doc/write" 2>/dev/null || true)
-
-read_written_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
+# Row 4: server-enforced read-only on /doc/read and /doc/write.
+read_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
   -H "X-OpenBio-Doc: 1" -G --data-urlencode "directory=$SCRATCH" \
-  --data-urlencode "path=docs/draft.md" \
-  -o "$TMP/read_written.json" -w "%{http_code}" "$API/api/openbio/doc/read" 2>/dev/null || true)
+  --data-urlencode "path=docs/paper.md" \
+  -o "$TMP/read_disabled.json" -w "%{http_code}" "$API/api/openbio/doc/read" 2>/dev/null || true)
+printf '{"directory":"%s","path":"docs/paper.md","content":"changed"}' "$SCRATCH" > "$TMP/write_disabled.json"
+write_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
+  -H "Content-Type: application/json" -H "X-OpenBio-Doc: 1" \
+  -H "Origin: http://127.0.0.1:4444" \
+  -o "$TMP/write_disabled_resp.json" -w "%{http_code}" \
+  --data-binary @"$TMP/write_disabled.json" "$API/api/openbio/doc/write" 2>/dev/null || true)
 
-row4_reason=$(python3 - "$write1_code" "$write2_code" "$TMP/write2_resp.json" "$write3_code" "$read_written_code" "$TMP/read_written.json" "$RUN_NONCE" <<'PY'
+row4_reason=$(python3 - "$read_code" "$TMP/read_disabled.json" "$write_code" "$TMP/write_disabled_resp.json" <<'PY'
 import json
 import sys
 
-write1, write2, write2_path, write3, read_code, read_path, nonce = sys.argv[1:8]
+read_code, read_path, write_code, write_path = sys.argv[1:5]
+expected = "Document viewer is strictly read-only; edits must be executed by Agent."
 errors = []
-if write1 != "200":
-    errors.append(f"initial write HTTP {write1}")
-if write2 != "409":
-    errors.append(f"stale write HTTP {write2} (expected 409)")
-else:
+for label, code, path in (("read", read_code, read_path), ("write", write_code, write_path)):
+    if code != "405":
+        errors.append(f"{label} HTTP {code}")
+        continue
     try:
-        with open(write2_path, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             body = json.load(handle)
-        if body.get("error") != "conflict":
-            errors.append(f"conflict error={body.get('error')!r}")
-        if not isinstance(body.get("currentMtimeMs"), (int, float)):
-            errors.append("conflict missing currentMtimeMs")
+        if body.get("error") != "read_only":
+            errors.append(f"{label} error={body.get('error')!r}")
+        if body.get("message") != expected:
+            errors.append(f"{label} message mismatch")
     except Exception as error:
-        errors.append(f"conflict invalid JSON: {error}")
-if write3 != "200":
-    errors.append(f"forced write HTTP {write3}")
-if read_code != "200":
-    errors.append(f"read after write HTTP {read_code}")
-else:
-    try:
-        with open(read_path, encoding="utf-8") as handle:
-            content = json.load(handle).get("content", "")
-        if f"Version three {nonce}" not in content:
-            errors.append("forced write content not persisted")
-    except Exception as error:
-        errors.append(f"read after write invalid JSON: {error}")
-
+        errors.append(f"{label} invalid JSON: {error}")
 print("ok" if not errors else "; ".join(errors[:6]))
 PY
 )
 if [ "$row4_reason" = "ok" ]; then
-  pass "write & conflict guard: atomic POST /doc/write succeeds, stale expectedMtimeMs returns 409 conflict, force=true overwrites and persists"
+  pass "server-enforced read-only: GET /doc/read=405 and POST /doc/write=405 with error=read_only and Agent-edits message"
 else
-  fail "write & conflict guard: atomic POST /doc/write succeeds, stale expectedMtimeMs returns 409 conflict, force=true overwrites and persists (${row4_reason:-no result})"
+  fail "server-enforced read-only: GET /doc/read=405 and POST /doc/write=405 with error=read_only and Agent-edits message (${row4_reason:-no result})"
 fi
 
 # Row 5: raw PDF streaming and headers.
@@ -365,16 +267,18 @@ except OSError:
 errors = []
 if code != "200":
     errors.append(f"HTTP {code}")
-content_type = headers.get("content-type", "").lower()
-if "application/pdf" not in content_type:
-    errors.append(f"Content-Type={content_type!r}")
-disposition = headers.get("content-disposition", "").lower()
-if not disposition.startswith("inline"):
-    errors.append(f"Content-Disposition={disposition!r}")
+if "application/pdf" not in headers.get("content-type", "").lower():
+    errors.append(f"Content-Type={headers.get('content-type')!r}")
+if not headers.get("content-disposition", "").lower().startswith("inline"):
+    errors.append(f"Content-Disposition={headers.get('content-disposition')!r}")
 if headers.get("x-content-type-options", "").lower() != "nosniff":
     errors.append(f"X-Content-Type-Options={headers.get('x-content-type-options')!r}")
 if "no-store" not in headers.get("cache-control", "").lower():
     errors.append("Cache-Control missing no-store")
+try:
+    float(headers.get("x-openbio-doc-mtime", ""))
+except ValueError:
+    errors.append(f"X-OpenBio-Doc-Mtime={headers.get('x-openbio-doc-mtime')!r}")
 try:
     with open(body_path, "rb") as handle:
         body = handle.read()
@@ -382,29 +286,28 @@ try:
         errors.append(f"body prefix={body[:12]!r}")
 except OSError as error:
     errors.append(f"body unreadable: {error}")
-
 print("ok" if not errors else "; ".join(errors[:6]))
 PY
 )
 if [ "$row5_reason" = "ok" ]; then
-  pass "raw PDF stream: GET /doc/raw returns valid %PDF-1.4 with Content-Type application/pdf, Content-Disposition inline, X-Content-Type-Options nosniff, Cache-Control no-store"
+  pass "raw PDF stream: GET /doc/raw returns valid %PDF-1.4 with application/pdf, inline disposition, nosniff, no-store, X-OpenBio-Doc-Mtime"
 else
-  fail "raw PDF stream: GET /doc/raw returns valid %PDF-1.4 with Content-Type application/pdf, Content-Disposition inline, X-Content-Type-Options nosniff, Cache-Control no-store (${row5_reason:-no result})"
+  fail "raw PDF stream: GET /doc/raw returns valid %PDF-1.4 with application/pdf, inline disposition, nosniff, no-store, X-OpenBio-Doc-Mtime (${row5_reason:-no result})"
 fi
 
 # Row 6: security boundary.
 trav_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
   -H "X-OpenBio-Doc: 1" -G --data-urlencode "directory=$SCRATCH" \
-  --data-urlencode "path=../outside.md" \
-  -o "$TMP/trav.json" -w "%{http_code}" "$API/api/openbio/doc/read" 2>/dev/null || true)
+  --data-urlencode "path=../outside.pdf" \
+  -o "$TMP/trav.json" -w "%{http_code}" "$API/api/openbio/doc/raw" 2>/dev/null || true)
 symlink_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
   -H "X-OpenBio-Doc: 1" -G --data-urlencode "directory=$SCRATCH" \
-  --data-urlencode "path=escape.md" \
-  -o "$TMP/symlink.json" -w "%{http_code}" "$API/api/openbio/doc/read" 2>/dev/null || true)
+  --data-urlencode "path=escape.pdf" \
+  -o "$TMP/symlink.json" -w "%{http_code}" "$API/api/openbio/doc/raw" 2>/dev/null || true)
 symlink_dir_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
   -H "X-OpenBio-Doc: 1" -G --data-urlencode "directory=$SCRATCH" \
-  --data-urlencode "path=escape-dir/outside.md" \
-  -o "$TMP/symlink_dir.json" -w "%{http_code}" "$API/api/openbio/doc/read" 2>/dev/null || true)
+  --data-urlencode "path=escape-dir/outside.pdf" \
+  -o "$TMP/symlink_dir.json" -w "%{http_code}" "$API/api/openbio/doc/raw" 2>/dev/null || true)
 
 guarded_codes=""
 for guarded_dir in "$HOME/Projects/ctd-rlvr-foundry" "$HOME/.ssh" "$HOME/.config/opencode"; do

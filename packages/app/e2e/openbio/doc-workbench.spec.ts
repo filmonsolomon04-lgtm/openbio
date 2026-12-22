@@ -36,9 +36,13 @@ const AGENTS = [
   { name: "ectd-publisher", description: "eCTD Publisher · Publishing & Layout", mode: "subagent", native: false, model },
 ]
 
-const MARKDOWN_PATH = "regulatory/pind_briefing.md"
 const PDF_PATH = "regulatory/pind_briefing.pdf"
+const SECOND_PDF_PATH = "regulatory/second_review.pdf"
+const DIRECTIVE_PDF_PATH = "drafts/pind_meeting_request.pdf"
 const PDF_BYTES = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<<>>\n%%EOF\n")
+const UPDATED_PDF_BYTES = Buffer.from(
+  "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Updated true >>\nendobj\ntrailer\n<<>>\n%%EOF\n",
+)
 
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({
@@ -53,22 +57,59 @@ function noContent(route: Route) {
   return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
 }
 
-async function openDoc(page: Page, path: string) {
-  await page.getByTestId("openbio-doc-picker-btn").click()
-  await page.getByTestId("openbio-doc-search").fill("")
-  await page.locator('[data-filter="all"]').click()
+type MockMessage = {
+  info: Record<string, unknown> & { id: string; role: "user" | "assistant" }
+  parts: Array<Record<string, unknown> & { id: string; type: string }>
+}
+
+function userMessage(id: string, sessionID: string, text: string): MockMessage {
+  return {
+    info: {
+      id,
+      sessionID,
+      role: "user",
+      time: { created: Date.now() - 7_000 },
+      agent: "plan",
+      model,
+    },
+    parts: [{ id: `prt_${id}`, sessionID, messageID: id, type: "text", text }],
+  }
+}
+
+function assistantMessage(id: string, parentID: string, sessionID: string, text: string): MockMessage {
+  return {
+    info: {
+      id,
+      sessionID,
+      parentID,
+      role: "assistant",
+      time: { created: Date.now() - 6_000, completed: Date.now() - 5_000 },
+      agent: "director",
+      model,
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+    parts: [{ id: `prt_${id}`, sessionID, messageID: id, type: "text", text }],
+  }
+}
+
+async function openPdfFromPicker(page: Page, path: string) {
+  await page.getByTestId("openbio-doc-browse-btn").click()
+  const search = page.getByTestId("openbio-doc-search")
+  await expect(search).toBeVisible()
+  await search.fill("")
   const item = page.locator(`[data-testid="openbio-doc-item"][data-doc-path="${path}"]`)
   await expect(item).toBeVisible()
   await item.click()
   await expect(page.getByTestId("openbio-doc-workbench")).toBeVisible()
 }
 
-test.describe("OpenBio Document & PDF Workbench", () => {
-  test("previews/edits Markdown with conflict recovery, streams local PDFs with companion source bridging, and stays isolated from Chat", async ({
+test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
+  test("opens multiple PDF tabs, closes one tab safely, auto-opens [[OPEN_DOC]] directives, bridges edits to Agent, and remains read-only in Chat", async ({
     page,
   }) => {
     test.setTimeout(240_000)
-    const directory = mkdtempSync(join(tmpdir(), "openbio-doc2-e2e-"))
+    const directory = mkdtempSync(join(tmpdir(), "openbio-doc3-e2e-"))
     const sessions: Array<{ id: string } & Record<string, unknown>> = [
       {
         id: planSessionID,
@@ -83,38 +124,36 @@ test.describe("OpenBio Document & PDF Workbench", () => {
     const prompts: Array<{ sessionID: string; body: Record<string, unknown> }> = []
     const externalRequests: string[] = []
     const docRequests: Array<{ path: string; method: string; header: string | undefined }> = []
-    const writeRequests: Array<{ body: Record<string, unknown>; header: string | undefined }> = []
+    const forbiddenReadWrite: string[] = []
     const rawRequests: Array<{ path: string | null; header: string | undefined }> = []
+    const pendingEvents: Array<{ directory: string; payload: Record<string, unknown> }> = []
+    const messagesBySession = new Map<string, MockMessage[]>()
     let planCount = 0
     let chatCount = 0
     let agentCount = 0
-    let messageCount = 0
-    let conflictArmed = false
+    let replyCounter = 0
+
+    const userMsg = userMessage("msg_doc_user", planSessionID, "Review the workspace strategy.")
+    const initialAssistant = assistantMessage(
+      "msg_doc_assistant_initial",
+      userMsg.info.id,
+      planSessionID,
+      "Plan is ready for review.",
+    )
+    messagesBySession.set(planSessionID, [userMsg, initialAssistant])
 
     const docs = new Map<
       string,
-      { path: string; name: string; ext: string; kind: "markdown" | "pdf" | "text"; content: string | Buffer; mtimeMs: number }
+      {
+        path: string
+        name: string
+        ext: ".pdf"
+        kind: "pdf"
+        content: Buffer
+        mtimeMs: number
+        companionSourcePath?: string
+      }
     >([
-      [
-        MARKDOWN_PATH,
-        {
-          path: MARKDOWN_PATH,
-          name: "pind_briefing.md",
-          ext: ".md",
-          kind: "markdown",
-          content: [
-            "# PIND Briefing Draft",
-            "",
-            "| Section | Owner |",
-            "| --- | --- |",
-            "| CMC | Marcus |",
-            "| Biostatistics | Bob |",
-            "",
-            "Initial regulatory narrative.",
-          ].join("\n"),
-          mtimeMs: 1000,
-        },
-      ],
       [
         PDF_PATH,
         {
@@ -124,9 +163,57 @@ test.describe("OpenBio Document & PDF Workbench", () => {
           kind: "pdf",
           content: PDF_BYTES,
           mtimeMs: 1200,
+          companionSourcePath: "regulatory/pind_briefing.md",
+        },
+      ],
+      [
+        SECOND_PDF_PATH,
+        {
+          path: SECOND_PDF_PATH,
+          name: "second_review.pdf",
+          ext: ".pdf",
+          kind: "pdf",
+          content: PDF_BYTES,
+          mtimeMs: 1300,
+        },
+      ],
+      [
+        DIRECTIVE_PDF_PATH,
+        {
+          path: DIRECTIVE_PDF_PATH,
+          name: "pind_meeting_request.pdf",
+          ext: ".pdf",
+          kind: "pdf",
+          content: PDF_BYTES,
+          mtimeMs: 1400,
+          companionSourcePath: "drafts/pind_meeting_request.md",
         },
       ],
     ])
+
+    const pushAssistantReply = (sessionID: string, parentID: string, text: string) => {
+      replyCounter += 1
+      const messageID = `msg_doc_auto_${Date.now()}_${replyCounter}`
+      const assistant = assistantMessage(messageID, parentID, sessionID, text)
+      const list = messagesBySession.get(sessionID) ?? []
+      list.push(assistant)
+      messagesBySession.set(sessionID, list)
+      pendingEvents.push(
+        {
+          directory,
+          payload: { id: `evt_msg_${messageID}`, type: "message.updated", properties: { info: assistant.info } },
+        },
+        {
+          directory,
+          payload: {
+            id: `evt_part_${messageID}`,
+            type: "message.part.updated",
+            properties: { part: assistant.parts[0] },
+          },
+        },
+      )
+      return messageID
+    }
 
     page.on("request", (request) => {
       const url = new URL(request.url())
@@ -140,7 +227,7 @@ test.describe("OpenBio Document & PDF Workbench", () => {
         directory,
         project: {
           id: projectID,
-          name: "OpenBio Doc Workbench E2E",
+          name: "OpenBio PDF Workbench E2E",
           worktree: directory,
           vcs: "git",
           sandboxes: [],
@@ -165,7 +252,9 @@ test.describe("OpenBio Document & PDF Workbench", () => {
           default: model,
         },
         sessions,
-        pageMessages: () => ({ items: [] }),
+        pageMessages: (sessionID) => ({ items: messagesBySession.get(sessionID) ?? [] }),
+        events: () => pendingEvents.splice(0),
+        eventRetry: 16,
         fileList: () => [],
       })
 
@@ -195,6 +284,7 @@ test.describe("OpenBio Document & PDF Workbench", () => {
           }
           created.push({ sessionID: id, body })
           sessions.push(session)
+          messagesBySession.set(id, [])
           return json(route, session)
         }
 
@@ -222,76 +312,51 @@ test.describe("OpenBio Document & PDF Workbench", () => {
             return json(route, { error: "forbidden", message: "Missing X-OpenBio-Doc header" }, 403)
           }
 
+          if ((path === "/api/openbio/doc/read" || path === "/api/openbio/doc/write") && request.method() !== "GET") {
+            forbiddenReadWrite.push(`${request.method()} ${path}`)
+          }
+
           if (path === "/api/openbio/doc/list" && request.method() === "GET") {
             const files = [...docs.values()].map((entry) => ({
               path: entry.path,
               name: entry.name,
               ext: entry.ext,
               kind: entry.kind,
-              size: typeof entry.content === "string" ? Buffer.byteLength(entry.content) : entry.content.byteLength,
+              size: entry.content.byteLength,
               mtimeMs: entry.mtimeMs,
+              ...(entry.companionSourcePath ? { companionSourcePath: entry.companionSourcePath } : {}),
             }))
             return json(route, { ok: true, directory: url.searchParams.get("directory"), files, truncated: false })
-          }
-
-          if (path === "/api/openbio/doc/read" && request.method() === "GET") {
-            const rel = url.searchParams.get("path") ?? ""
-            const entry = docs.get(rel)
-            if (!entry || typeof entry.content !== "string") {
-              return json(route, { error: "not_found", message: "File not found" }, 404)
-            }
-            return json(route, {
-              ok: true,
-              path: entry.path,
-              content: entry.content,
-              mtimeMs: entry.mtimeMs,
-              size: Buffer.byteLength(entry.content),
-              kind: entry.kind,
-            })
           }
 
           if (path === "/api/openbio/doc/raw" && request.method() === "GET") {
             const rel = url.searchParams.get("path") ?? ""
             rawRequests.push({ path: rel, header })
-            if (rel !== PDF_PATH) return json(route, { error: "not_found", message: "File not found" }, 404)
+            const entry = docs.get(rel)
+            if (!entry) return json(route, { error: "not_found", message: "File not found" }, 404)
             return route.fulfill({
               status: 200,
               contentType: "application/pdf",
               headers: {
-                "Content-Disposition": 'inline; filename="pind_briefing.pdf"',
+                "Content-Disposition": `inline; filename="${entry.name}"`,
                 "X-Content-Type-Options": "nosniff",
+                "X-OpenBio-Doc-Mtime": String(entry.mtimeMs),
                 "Cache-Control": "no-store",
               },
-              body: PDF_BYTES,
+              body: entry.content,
             })
           }
 
-          if (path === "/api/openbio/doc/write" && request.method() === "POST") {
-            const body = (request.postDataJSON() ?? {}) as Record<string, unknown>
-            writeRequests.push({ body, header })
-            if (!body || typeof body.path !== "string" || typeof body.content !== "string") {
-              return json(route, { error: "invalid_request", message: "Invalid write payload" }, 400)
-            }
-            const entry = docs.get(body.path)
-            if (!entry || typeof entry.content !== "string") {
-              return json(route, { error: "not_found", message: "File not found" }, 404)
-            }
-            if (body.force !== true && conflictArmed) {
-              conflictArmed = false
-              return json(
-                route,
-                { error: "conflict", message: "File changed on disk since last load", currentMtimeMs: entry.mtimeMs },
-                409,
-              )
-            }
-            entry.content = body.content
-            entry.mtimeMs = entry.mtimeMs + 1000
-            return json(route, {
-              ok: true,
-              path: entry.path,
-              mtimeMs: entry.mtimeMs,
-              size: Buffer.byteLength(body.content),
-            })
+          if (path === "/api/openbio/doc/read" || path === "/api/openbio/doc/write") {
+            forbiddenReadWrite.push(`${request.method()} ${path}`)
+            return json(
+              route,
+              {
+                error: "read_only",
+                message: "Document viewer is strictly read-only; edits must be executed by Agent.",
+              },
+              405,
+            )
           }
 
           return json(route, { error: "not_found", message: "Not found" }, 404)
@@ -334,110 +399,89 @@ test.describe("OpenBio Document & PDF Workbench", () => {
       await expectAppVisible(composer)
       await expect(modeToggle.locator('[data-openbio-mode="plan"]')).toHaveAttribute("aria-pressed", "true")
       await expect(docToggle).toBeVisible()
-      await expect(docToggle).toContainText("Documents")
       await expect(workbench).toHaveCount(0)
 
-      // Plan mode: open split-screen workbench with composer still visible and interactive.
+      // Open split-screen viewer and two PDF tabs via + PDFs.
       await docToggle.click()
       await expect(workbench).toBeVisible()
-      await expect(page.getByTestId("openbio-doc-resize-handle")).toBeVisible()
-      await expect(composer).toBeVisible()
-      await expect(editor).toBeEditable()
-      await editor.fill("Composer remains usable beside the document")
+      await expect(page.getByTestId("openbio-doc-tabbar")).toBeVisible()
+      await expect(page.getByTestId("openbio-doc-browse-btn")).toContainText("+ PDFs")
+      await expect(page.getByTestId("openbio-doc-collapse-btn")).toBeVisible()
+      await openPdfFromPicker(page, PDF_PATH)
+      await expect(page.getByTestId("openbio-doc-pdf-frame")).toHaveAttribute("src", /^blob:/)
+      await openPdfFromPicker(page, SECOND_PDF_PATH)
+      await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(2)
+      const firstTab = page.locator(`[data-testid="openbio-doc-tab"][data-path="${PDF_PATH}"]`)
+      const secondTab = page.locator(`[data-testid="openbio-doc-tab"][data-path="${SECOND_PDF_PATH}"]`)
+      await expect(firstTab).toBeVisible()
+      await expect(secondTab).toBeVisible()
+      await expect(secondTab).toHaveAttribute("data-active", "")
+      await expect(page.getByTestId("openbio-doc-toggle-count")).toHaveText("2")
 
-      // Picker search/filter and Markdown preview rendering.
-      await page.getByTestId("openbio-doc-picker-btn").click()
-      const search = page.getByTestId("openbio-doc-search")
-      await expect(search).toBeVisible()
-      await search.fill("pind")
-      await expect(page.locator('[data-testid="openbio-doc-item"]')).toHaveCount(2)
-      await page.locator('[data-filter="markdown"]').click()
-      await expect(page.locator('[data-testid="openbio-doc-item"]')).toHaveCount(1)
-      await page.locator('[data-filter="pdf"]').click()
-      await expect(page.locator('[data-testid="openbio-doc-item"]')).toHaveCount(1)
-      await page.locator('[data-filter="markdown"]').click()
-      await page.locator(`[data-testid="openbio-doc-item"][data-doc-path="${MARKDOWN_PATH}"]`).click()
+      // Switch tabs and close only the second tab with ×.
+      await firstTab.click()
+      await expect(firstTab).toHaveAttribute("data-active", "")
+      await expect(page.getByTestId("openbio-doc-pdf-frame")).toHaveAttribute("src", /^blob:/)
+      await expect
+        .poll(() => rawRequests.map((item) => item.path))
+        .toContain(PDF_PATH)
+      await secondTab.getByTestId("openbio-doc-tab-close").click()
+      await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(1)
+      await expect(secondTab).toHaveCount(0)
+      await expect(firstTab).toHaveAttribute("data-active", "")
+      await expect(page.getByTestId("openbio-doc-toggle-count")).toHaveText("1")
 
-      const preview = page.getByTestId("openbio-doc-preview")
-      await expect(preview).toBeVisible()
-      await expect(preview.locator("h1")).toHaveText("PIND Briefing Draft")
-      await expect(preview.locator("table")).toBeVisible()
-      await expect(preview).toContainText("Marcus")
+      // No direct Markdown/editor controls remain in the PDF-only viewer.
+      await expect(page.getByTestId("openbio-doc-editor")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-save-btn")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-mode-edit")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-preview")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-companion-btn")).toHaveCount(0)
+      await expect(page.locator("textarea")).toHaveCount(0)
 
-      // Direct edit, save with expectedMtimeMs + CSRF header.
-      await page.getByTestId("openbio-doc-mode-edit").click()
-      const docEditor = page.getByTestId("openbio-doc-editor")
-      await expect(docEditor).toBeVisible()
-      await docEditor.fill("# PIND Briefing Draft\n\nSaved edit from workbench.\n")
-      await expect(page.getByTestId("openbio-doc-dirty")).toHaveText("Unsaved changes")
-      await page.getByTestId("openbio-doc-save-btn").click()
-      await expect(page.getByTestId("openbio-doc-dirty")).toHaveText("Saved")
-      expect(writeRequests).toHaveLength(1)
-      expect(writeRequests[0]!.header).toBe("1")
-      expect(writeRequests[0]!.body.expectedMtimeMs).toBe(1000)
-      expect(writeRequests[0]!.body.content).toContain("Saved edit from workbench.")
-      expect(String(docs.get(MARKDOWN_PATH)!.content)).toContain("Saved edit from workbench.")
+      // Recompiled PDF on disk auto-refreshes the active visible tab.
+      docs.get(PDF_PATH)!.content = UPDATED_PDF_BYTES
+      docs.get(PDF_PATH)!.mtimeMs = 6200
+      const rawBeforeUpdate = rawRequests.length
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await expect.poll(() => rawRequests.length).toBeGreaterThan(rawBeforeUpdate)
+      await expect(page.getByTestId("openbio-doc-updated-pill")).toContainText("PDF updated")
+      await expect.poll(() => rawRequests.at(-1)?.path).toBe(PDF_PATH)
 
-      // Simulate 409 conflict and recover via Reload Disk Version.
-      docs.get(MARKDOWN_PATH)!.content = "Disk version from reviewer\n\n# Changed on disk\n"
-      docs.get(MARKDOWN_PATH)!.mtimeMs = 5000
-      await docEditor.fill("Local draft that conflicts\n")
-      conflictArmed = true
-      await page.getByTestId("openbio-doc-save-btn").click()
-      const conflict = page.getByTestId("openbio-doc-conflict")
-      await expect(conflict).toBeVisible()
-      await expect(conflict).toContainText("409 Conflict")
-      await conflict.getByRole("button", { name: "Reload Disk Version" }).click()
-      await expect(conflict).toHaveCount(0)
-      await expect(docEditor).toHaveValue("Disk version from reviewer\n\n# Changed on disk\n")
+      // New assistant message with [[OPEN_DOC: ...]] renders clean text and auto-opens its PDF tab.
+      const directiveMessageID = pushAssistantReply(
+        planSessionID,
+        userMsg.info.id,
+        "Opening the meeting request [[OPEN_DOC: drafts/pind_meeting_request.pdf]] for review.",
+      )
+      await expect(page.getByText("Opening the meeting request")).toBeVisible()
+      await expect(page.locator("body")).not.toContainText("[[OPEN_DOC")
+      await expect
+        .poll(() => rawRequests.map((item) => item.path))
+        .toContain(DIRECTIVE_PDF_PATH)
+      const directiveTab = page.locator(
+        `[data-testid="openbio-doc-tab"][data-path="${DIRECTIVE_PDF_PATH}"]`,
+      )
+      await expect(directiveTab).toBeVisible()
+      await expect(directiveTab).toHaveAttribute("data-active", "")
+      await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(2)
+      expect(directiveMessageID).toContain("msg_doc_auto_")
 
-      // Trigger another conflict and recover via Overwrite Disk (force: true).
-      await docEditor.fill("Force overwrite from workbench\n")
-      conflictArmed = true
-      await page.getByTestId("openbio-doc-save-btn").click()
-      await expect(conflict).toBeVisible()
-      await conflict.getByRole("button", { name: "Overwrite Disk" }).click()
-      await expect(conflict).toHaveCount(0)
-      await expect(page.getByTestId("openbio-doc-dirty")).toHaveText("Saved")
-      expect(writeRequests.at(-1)?.body.force).toBe(true)
-      expect(String(docs.get(MARKDOWN_PATH)!.content)).toBe("Force overwrite from workbench\n")
-
-      // Local PDF viewer with companion source + Edit in Agent bridge.
-      await openDoc(page, PDF_PATH)
-      const pdfFrame = page.getByTestId("openbio-doc-pdf-frame")
-      await expect(pdfFrame).toBeVisible()
-      await expect(pdfFrame).toHaveAttribute("src", /^blob:/)
-      expect(rawRequests).toHaveLength(1)
-      expect(rawRequests[0]!.header).toBe("1")
-      expect(rawRequests[0]!.path).toBe(PDF_PATH)
-      const companionBtn = page.getByTestId("openbio-doc-companion-btn")
-      await expect(companionBtn).toBeVisible()
-      await expect(companionBtn).toContainText("Open Source (pind_briefing.md)")
-
-      const promptsBeforeBridge = prompts.length
+      // Send Edit to Agent on a PDF with companion source prefills the source .md (never auto-submits).
+      await firstTab.click()
+      await expect(firstTab).toHaveAttribute("data-active", "")
       await page.getByTestId("openbio-doc-edit-agent-btn").click()
       await expect(page).toHaveURL(new RegExp(`${agentSessionPrefix}_1`))
       await expect(modeToggle.locator('[data-openbio-mode="agent"]')).toHaveAttribute("aria-pressed", "true")
       await expect
         .poll(async () => (await editor.innerText()).trim())
-        .toContain(`@${MARKDOWN_PATH}`)
+        .toContain("@regulatory/pind_briefing.md")
       const agentPrefill = (await editor.innerText()).trim()
-      expect(agentPrefill).toContain(`@${MARKDOWN_PATH}`)
-      expect(agentPrefill).not.toContain(`@${PDF_PATH}`)
-      expect(agentPrefill).toContain("binary PDF")
-      expect(prompts.length).toBe(promptsBeforeBridge)
+      expect(agentPrefill).toContain("recompile regulatory/pind_briefing.pdf")
+      expect(agentPrefill).not.toContain("@regulatory/pind_briefing.pdf")
+      expect(prompts).toHaveLength(0)
 
-      // Review in Plan on Markdown switches back to Plan and prefills without auto-submit.
-      await openDoc(page, MARKDOWN_PATH)
-      await page.getByTestId("openbio-doc-review-plan-btn").click()
-      await expect(page).toHaveURL(new RegExp(planSessionID))
-      await expect(modeToggle.locator('[data-openbio-mode="plan"]')).toHaveAttribute("aria-pressed", "true")
-      await expect
-        .poll(async () => (await editor.innerText()).trim())
-        .toContain(`@${MARKDOWN_PATH}`)
-      expect(prompts.length).toBe(promptsBeforeBridge)
-
-      // Chat isolation: toggle and workbench completely hidden/unmounted.
+      // Chat mode keeps the PDF viewer read-only, hides Plan/Agent bridges, and injects nothing into Chat.
       const chatCreate = page.waitForRequest(
         (candidate) => candidate.method() === "POST" && new URL(candidate.url()).pathname === "/session",
       )
@@ -445,8 +489,17 @@ test.describe("OpenBio Document & PDF Workbench", () => {
       await chatCreate
       await expect(page).toHaveURL(new RegExp(`${chatSessionPrefix}_1`))
       await expect(modeToggle.locator('[data-openbio-mode="chat"]')).toHaveAttribute("aria-pressed", "true")
-      await expect(page.getByTestId("openbio-doc-toggle-btn")).toHaveCount(0)
-      await expect(page.getByTestId("openbio-doc-workbench")).toHaveCount(0)
+      await expect(workbench).toBeVisible()
+      await expect(page.getByTestId("openbio-doc-pdf-frame")).toHaveAttribute("src", /^blob:/)
+      await expect(page.getByTestId("openbio-doc-chat-isolated-badge")).toHaveText(
+        "Chat AI cannot access files",
+      )
+      await expect(page.getByTestId("openbio-doc-review-plan-btn")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-edit-agent-btn")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-readonly-pill")).toHaveText("Read-only PDF")
+      await expect.poll(async () => (await editor.innerText()).trim()).toBe("")
+      expect(prompts).toHaveLength(0)
+      expect(forbiddenReadWrite).toEqual([])
       expect(docRequests.every((request) => request.header === "1")).toBe(true)
       expect(externalRequests).toEqual([])
     } finally {
