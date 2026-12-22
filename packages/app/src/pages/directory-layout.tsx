@@ -12,7 +12,9 @@ import { Schema } from "effect"
 import type { ServerConnection } from "@/context/server"
 import { sessionHref } from "@/utils/session-route"
 import { useServerSync } from "@/context/server-sync"
+import { useSettings } from "@/context/settings"
 import { TeamHuddleView } from "@/openbio/team-huddle-view"
+import { OpenBioDocWorkspaceShell } from "@/openbio/doc-workbench"
 
 export function DirectoryDataProvider(
   props: ParentProps<{
@@ -26,6 +28,7 @@ export function DirectoryDataProvider(
   const params = useParams()
   const sync = useSync()
   const serverSync = useServerSync()
+  const settings = useSettings()
   const directory = () => (typeof props.directory === "function" ? props.directory() : props.directory)
   const slug = createMemo(() => base64Encode(directory()))
   const href = (sessionID: string) => {
@@ -69,7 +72,12 @@ export function DirectoryDataProvider(
           onSessionHref={href}
         >
           <LocalProvider>
-            {props.children}
+            <Show
+              when={settings.general.newLayoutDesigns()}
+              fallback={props.children}
+            >
+              <OpenBioDocWorkspaceShell>{props.children}</OpenBioDocWorkspaceShell>
+            </Show>
             <TeamHuddleView />
           </LocalProvider>
         </DataProvider>

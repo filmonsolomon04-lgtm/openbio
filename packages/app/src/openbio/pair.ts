@@ -45,6 +45,20 @@ const LINKS_PREFIX = "openbio.pairlinks."
 const cache = new Map<string, SessionPair>()
 const linksCache = new Map<string, Record<string, SessionPair>>()
 const [revision, setRevision] = createSignal(0)
+type DraftModeState = {
+  get: () => OpenBioMode
+  set: (mode: OpenBioMode) => void
+}
+const draftModes = new Map<string, DraftModeState>()
+
+function draftModeSignal(draftID: string): DraftModeState {
+  const cached = draftModes.get(draftID)
+  if (cached) return cached
+  const [get, set] = createSignal<OpenBioMode>("agent")
+  const state: DraftModeState = { get, set: (mode) => set(mode) }
+  draftModes.set(draftID, state)
+  return state
+}
 
 export function pairKey(projectID: string) {
   return `${PREFIX}${projectID}`
@@ -241,7 +255,8 @@ export function useOpenBioPair(): OpenBioPairController {
   // mode locally and must never open an existing paired session: doing so would
   // promote the fresh draft into the old session and show prior history.
   const isDraft = () => !!search.draftId
-  const [draftMode, setDraftMode] = createSignal<OpenBioMode>("agent")
+  const draftMode = () => draftModeSignal(search.draftId ?? "").get()
+  const setDraftMode = (mode: OpenBioMode) => draftModeSignal(search.draftId ?? "").set(mode)
   const mode = () => (isDraft() ? draftMode() : state.mode())
 
   // The pair of the session on screen. A session that is not linked yet owns a fresh
