@@ -28,7 +28,7 @@ import { createSessionTabs } from "@/pages/session/helpers"
 import { useOpenBioPair, type OpenBioPairController } from "@/openbio/pair"
 import { applyPromptPrefill, promptPrefillRevision } from "@/openbio/handoff"
 import { wrapMessageWithDocContext } from "@/openbio/doc-client"
-import { consumeAttachedDoc } from "@/openbio/doc-state"
+import { consumePromptDocContext } from "@/openbio/doc-state"
 import { OpenBioDocAttachmentPill } from "@/openbio/doc-attachment"
 import { buildConsultRoutingPreamble, consultRoutingAgent } from "@/openbio/virtual-team"
 import {
@@ -292,7 +292,7 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
       let nextText = text
 
       if (!chat && !shell && !command && !meeting && text.trim().length > 0) {
-        const doc = consumeAttachedDoc()
+        const doc = consumePromptDocContext(openbio.mode() === "plan" ? "plan" : "agent")
         if (doc) {
           const wrapped = wrapMessageWithDocContext(text, doc)
           const nonText = current.filter((part) => part.type !== "text")

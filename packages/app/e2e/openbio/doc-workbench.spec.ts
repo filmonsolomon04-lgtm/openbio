@@ -109,7 +109,7 @@ async function openPdfFromPicker(page: Page, path: string) {
 }
 
 test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
-  test("opens multiple PDF tabs, closes one tab safely, auto-opens [[OPEN_DOC]] directives, bridges edits to Agent, and remains read-only in Chat", async ({
+  test("opens multiple PDF tabs, closes one tab safely, auto-opens [[OPEN_DOC]] directives, shares quiet active-tab context, and remains read-only in Chat", async ({
     page,
   }) => {
     test.setTimeout(240_000)
@@ -481,11 +481,7 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
         `[data-testid="openbio-doc-tab"][data-path="${ARCHIVED_PDF_PATH}"]`,
       )
       await expect(archivedTab.getByTestId("openbio-doc-tab-archived-badge")).toBeVisible()
-      await expect(
-        page.locator(
-          '[data-testid="openbio-doc-action-bar"] [data-testid="openbio-doc-active-archived-badge"]',
-        ),
-      ).toBeVisible()
+      await expect(page.getByTestId("openbio-doc-active-archived-badge")).toBeVisible()
       await archivedTab.getByTestId("openbio-doc-tab-close").click()
       await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(0)
       await expect(page.getByTestId("openbio-doc-active-archived-badge")).toHaveCount(0)
@@ -531,7 +527,15 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await expect(page.getByTestId("openbio-doc-updated-pill")).toContainText("PDF updated")
       await expect.poll(() => rawRequests.at(-1)?.path).toBe(PDF_PATH)
 
-      // While thinking/exploring, no Send to Agent button appears even with actionable text.
+      // Simplified viewer header: bridge buttons and their secondary row are gone.
+      await expect(page.getByTestId("openbio-doc-review-plan-btn")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-edit-agent-btn")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-open-tab-btn")).toBeVisible()
+      await expect(page.getByTestId("openbio-doc-open-tab-btn")).toBeEnabled()
+      await expect(page.getByTestId("openbio-doc-readonly-pill")).toHaveText("Read-only PDF")
+      await expect(page.getByTestId("openbio-doc-collapse-btn")).toBeVisible()
+
+      // While thinking/exploring, no Send to Agent button appears even with actionable text without [[READY_FOR_AGENT]].
       const sendToAgent = page.locator('[data-action="openbio-send-to-agent"]')
       pushSessionStatus({ type: "busy" })
       pushAssistantReply(
@@ -546,6 +550,11 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await expect(sendToAgent).toHaveCount(0)
       pushSessionStatus({ type: "idle" })
 
+      // Q&A without [[READY_FOR_AGENT]] does not show Send to Agent.
+      pushAssistantReply(planSessionID, userMsg.info.id, "The PIND number is PIND 172578.")
+      await expect(page.getByText("The PIND number is PIND 172578.")).toBeVisible()
+      await expect(sendToAgent).toHaveCount(0)
+
       // Short [[OPEN_DOC: ...]] acknowledgement opens the PDF without any Send to Agent button.
       const directiveMessageID = pushAssistantReply(
         planSessionID,
@@ -554,6 +563,7 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       )
       await expect(page.getByText("Here is the meeting request")).toBeVisible()
       await expect(page.locator("body")).not.toContainText("[[OPEN_DOC")
+      await expect(page.locator("body")).not.toContainText("[[READY_FOR_AGENT")
       await expect(sendToAgent).toHaveCount(0)
       await expect
         .poll(() => rawRequests.map((item) => item.path))
@@ -566,30 +576,53 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(2)
       expect(directiveMessageID).toContain("msg_doc_auto_")
 
-      // Suggest Edits in Plan attaches a clean pill and leaves the composer empty.
-      await firstTab.click()
-      await expect(firstTab).toHaveAttribute("data-active", "")
-      await page.getByTestId("openbio-doc-review-plan-btn").click()
-      const attachmentPill = page.getByTestId("openbio-doc-attachment-pill")
-      await expect(attachmentPill).toBeVisible()
-      await expect(attachmentPill).toContainText("pind_briefing.pdf")
-      await expect(attachmentPill).toHaveAttribute("title", PDF_PATH)
-      await expect.poll(async () => (await editor.innerText()).trim()).toBe("")
-      expect(prompts).toHaveLength(0)
-      await page.getByTestId("openbio-doc-attachment-clear").click()
-      await expect(attachmentPill).toHaveCount(0)
+      // Plan mode quietly includes active and other open PDF tabs behind the scenes, with no visible chip.
+      const planRequest = page.waitForRequest(
+        (candidate) =>
+          candidate.method() === "POST" &&
+          new URL(candidate.url()).pathname === `/session/${planSessionID}/prompt_async`,
+      )
+      await editor.click()
+      await page.keyboard.type("Summarize the open meeting request.")
+      await page.locator('[data-component="openbio-composer"] [data-action="prompt-submit"]').click()
+      await planRequest
+      await expect.poll(() => prompts.length).toBe(1)
+      const planBody = JSON.stringify(prompts[0]!.body)
+      expect(planBody).toContain("OPENBIO_DOC_CONTEXT")
+      expect(planBody).toContain(DIRECTIVE_PDF_PATH)
+      expect(planBody).toContain(PDF_PATH)
+      expect(planBody).toContain("Summarize the open meeting request.")
+      await expect(page.getByTestId("openbio-doc-message-chip")).toHaveCount(0)
+      await expect(page.getByText("Summarize the open meeting request.")).toBeVisible()
+      await expect(page.locator("body")).not.toContainText("OPENBIO_DOC_CONTEXT")
 
-      // Send Edit to Agent attaches the same clean pill without prefilling raw @drafts text.
-      await page.getByTestId("openbio-doc-edit-agent-btn").click()
+      // Switching to Agent keeps the PDF viewer and also sends quiet open-tab context.
+      const agentCreate = page.waitForRequest(
+        (candidate) => candidate.method() === "POST" && new URL(candidate.url()).pathname === "/session",
+      )
+      await modeToggle.locator('[data-openbio-mode="agent"]').click()
+      await agentCreate
       await expect(page).toHaveURL(new RegExp(`${agentSessionPrefix}_1`))
       await expect(modeToggle.locator('[data-openbio-mode="agent"]')).toHaveAttribute("aria-pressed", "true")
       await expect(page.getByTestId("openbio-doc-toggle-btn")).toHaveCount(1)
-      await expect(attachmentPill).toBeVisible()
-      await expect(attachmentPill).toContainText("pind_briefing.pdf")
-      await expect.poll(async () => (await editor.innerText()).trim()).toBe("")
-      expect(prompts).toHaveLength(0)
+      const agentRequest = page.waitForRequest(
+        (candidate) =>
+          candidate.method() === "POST" &&
+          new URL(candidate.url()).pathname === `/session/${agentSessionPrefix}_1/prompt_async`,
+      )
+      await editor.click()
+      await page.keyboard.type("Please tighten the clinical summary.")
+      await page.locator('[data-component="openbio-composer"] [data-action="prompt-submit"]').click()
+      await agentRequest
+      await expect.poll(() => prompts.length).toBe(2)
+      const agentBody = JSON.stringify(prompts[1]!.body)
+      expect(agentBody).toContain("OPENBIO_DOC_CONTEXT")
+      expect(agentBody).toContain(DIRECTIVE_PDF_PATH)
+      expect(agentBody).toContain(PDF_PATH)
+      expect(agentBody).toContain("Please tighten the clinical summary.")
+      await expect(page.locator("body")).not.toContainText("OPENBIO_DOC_CONTEXT")
 
-      // Chat mode keeps the PDF viewer read-only, hides Plan/Agent bridges, and injects nothing into Chat.
+      // Chat mode keeps the PDF viewer read-only, hides all workspace/PDF context, and injects nothing into Chat.
       const chatCreate = page.waitForRequest(
         (candidate) => candidate.method() === "POST" && new URL(candidate.url()).pathname === "/session",
       )
@@ -607,34 +640,36 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await expect(page.getByTestId("openbio-doc-review-plan-btn")).toHaveCount(0)
       await expect(page.getByTestId("openbio-doc-edit-agent-btn")).toHaveCount(0)
       await expect(page.getByTestId("openbio-doc-readonly-pill")).toHaveText("Read-only PDF")
-      await expect(attachmentPill).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-attachment-pill")).toHaveCount(0)
       await expect.poll(async () => (await editor.innerText()).trim()).toBe("")
-      expect(prompts).toHaveLength(0)
+      expect(prompts).toHaveLength(2)
 
-      // Sending a natural message with the attached pill wraps the hidden context, clears the pill,
-      // and renders a clean message chip above the user's exact words.
-      await modeToggle.locator('[data-openbio-mode="agent"]').click()
-      await expect(page).toHaveURL(new RegExp(`${agentSessionPrefix}_1`))
-      await expect(attachmentPill).toBeVisible()
-      await editor.click()
-      await page.keyboard.type("Please tighten the clinical summary.")
-      const naturalPrompt = page.waitForRequest(
+      const chatRequest = page.waitForRequest(
         (candidate) =>
-          candidate.method() === "POST" && /\/session\/[^/]+\/prompt_async$/.test(new URL(candidate.url()).pathname),
+          candidate.method() === "POST" &&
+          new URL(candidate.url()).pathname === `/session/${chatSessionPrefix}_1/prompt_async`,
       )
+      await editor.click()
+      await page.keyboard.type("Explain the concept without files.")
       await page.locator('[data-component="openbio-composer"] [data-action="prompt-submit"]').click()
-      await naturalPrompt
-      await expect.poll(() => prompts.length).toBe(1)
-      const sentBody = JSON.stringify(prompts[0]!.body)
-      expect(sentBody).toContain("OPENBIO_DOC_CONTEXT")
-      expect(sentBody).toContain("regulatory/pind_briefing.md")
-      expect(sentBody).toContain("Please tighten the clinical summary.")
-      await expect(attachmentPill).toHaveCount(0)
-      const messageChip = page.getByTestId("openbio-doc-message-chip")
-      await expect(messageChip).toBeVisible()
-      await expect(messageChip).toContainText("pind_briefing.pdf")
-      await expect(page.getByText("Please tighten the clinical summary.")).toBeVisible()
-      await expect(page.locator("body")).not.toContainText("OPENBIO_DOC_CONTEXT")
+      await chatRequest
+      await expect.poll(() => prompts.length).toBe(3)
+      const chatBody = JSON.stringify(prompts[2]!.body)
+      expect(chatBody).toContain("Explain the concept without files.")
+      expect(chatBody).not.toContain("OPENBIO_DOC_CONTEXT")
+      expect(chatBody).not.toContain("OPEN_DOC")
+      expect(chatBody).not.toContain(DIRECTIVE_PDF_PATH)
+      expect(chatBody).not.toContain(PDF_PATH)
+      expect(chatBody).not.toContain("Read-only PDF")
+      await expect(page.getByTestId("openbio-doc-message-chip")).toHaveCount(0)
+
+      // Collapse hides the viewer while preserving open tabs; reopening restores them.
+      await page.getByTestId("openbio-doc-collapse-btn").click()
+      await expect(workbench).toHaveCount(0)
+      await page.getByTestId("openbio-doc-toggle-btn").click()
+      await expect(workbench).toBeVisible()
+      await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(2)
+
       expect(forbiddenReadWrite).toEqual([])
       expect(docRequests.every((request) => request.header === "1")).toBe(true)
       expect(externalRequests).toEqual([])

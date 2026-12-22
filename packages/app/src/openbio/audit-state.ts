@@ -83,6 +83,7 @@ export async function refreshAudit(directory: string) {
     setActiveDirectory(result.directory || directory)
   } catch (err) {
     if (auditMode() === "chat") return
+    setIntegrity(null)
     setError(errorMessage(err))
   } finally {
     if (auditMode() !== "chat") setLoading(false)

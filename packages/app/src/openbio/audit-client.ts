@@ -86,54 +86,133 @@ export class AuditApiError extends Error {
   }
 }
 
-const AUDIT_API_BASE = "/api/openbio/audit"
+const AUDIT_API_PATH = "/api/openbio/audit"
 const AUDIT_HEADERS = { "X-OpenBio-Audit": "1" } as const
 
-async function auditFetch(input: string, init?: RequestInit & { signal?: AbortSignal }) {
-  const response = await fetch(input, {
-    credentials: "include",
-    ...init,
-    headers: {
-      ...AUDIT_HEADERS,
-      ...(init?.headers ?? {}),
-    },
-  })
-  if (response.ok) return response
-  let body: Record<string, unknown> | undefined
-  try {
-    const parsed: unknown = await response.json()
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>
-  } catch {
-    body = undefined
+function auditOrigin() {
+  if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
+    return window.location.origin
   }
-  const code = typeof body?.error === "string" ? body.error : `http_${response.status}`
-  const message =
-    typeof body?.message === "string"
-      ? body.message
-      : response.statusText || `Audit request failed (${response.status})`
-  throw new AuditApiError(response.status, code, message)
+  return ""
+}
+
+export function auditApiUrl(path: string, params?: Record<string, string>): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params ?? {})) search.set(key, value)
+  const query = search.toString()
+  const relative = `${AUDIT_API_PATH}${normalizedPath}${query ? `?${query}` : ""}`
+  const origin = auditOrigin()
+  return origin ? new URL(relative, origin).toString() : relative
+}
+
+async function readAuditObject(response: Response): Promise<Record<string, unknown>> {
+  const contentType = (response.headers.get("content-type") || "").toLowerCase()
+  let text = ""
+  try {
+    text = await response.text()
+  } catch {
+    text = ""
+  }
+  const preview = text.replace(/\s+/g, " ").trim().slice(0, 140)
+  if (!contentType.includes("application/json")) {
+    throw new AuditApiError(
+      response.status || 502,
+      "invalid_response",
+      `Audit service returned a non-JSON response (HTTP ${response.status}).${preview ? ` ${preview}` : ""}`,
+    )
+  }
+  let parsed: unknown
+  try {
+    parsed = text.trim().length > 0 ? JSON.parse(text) : null
+  } catch {
+    throw new AuditApiError(
+      response.status || 502,
+      "invalid_json",
+      `Audit service returned invalid JSON (HTTP ${response.status}).${preview ? ` ${preview}` : ""}`,
+    )
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new AuditApiError(
+      response.status || 502,
+      "invalid_response",
+      `Audit service returned an unexpected response (HTTP ${response.status}).`,
+    )
+  }
+  return parsed as Record<string, unknown>
+}
+
+async function auditFetch(url: string, init?: RequestInit & { signal?: AbortSignal }) {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      credentials: "include",
+      ...init,
+      headers: {
+        ...AUDIT_HEADERS,
+        ...(init?.headers ?? {}),
+      },
+    })
+  } catch (error) {
+    const message = error instanceof Error && error.message ? error.message : "Network request failed"
+    throw new AuditApiError(0, "network_error", `Unable to reach the OpenBio audit service: ${message}`)
+  }
+  if (!response.ok) {
+    let body: Record<string, unknown> | undefined
+    const contentType = (response.headers.get("content-type") || "").toLowerCase()
+    if (contentType.includes("application/json")) {
+      try {
+        const parsed: unknown = JSON.parse(await response.text())
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>
+      } catch {
+        body = undefined
+      }
+    } else {
+      try {
+        await response.text()
+      } catch {
+        // Ignore unreadable error bodies.
+      }
+    }
+    const code = typeof body?.error === "string" ? body.error : `http_${response.status}`
+    const message =
+      typeof body?.message === "string"
+        ? body.message
+        : response.statusText || `Audit request failed (${response.status})`
+    throw new AuditApiError(response.status, code, message)
+  }
+  return await readAuditObject(response)
 }
 
 export async function listAuditEntries(directory: string, signal?: AbortSignal): Promise<AuditListResponse> {
-  const params = new URLSearchParams({ directory })
-  const response = await auditFetch(`${AUDIT_API_BASE}/list?${params.toString()}`, {
+  const data = await auditFetch(auditApiUrl("/list", { directory }), {
     method: "GET",
     signal,
   })
-  return (await response.json()) as AuditListResponse
+  if (!Array.isArray(data.entries) || !data.integrity || typeof data.integrity !== "object") {
+    throw new AuditApiError(502, "invalid_response", "Audit service returned a malformed audit list response.")
+  }
+  return {
+    directory: typeof data.directory === "string" ? data.directory : directory,
+    entries: data.entries as AuditEntry[],
+    integrity: data.integrity as AuditIntegrity,
+  }
 }
 
 export async function recordAuditEntry(
   payload: AuditRecordPayload,
   signal?: AbortSignal,
 ): Promise<AuditRecordResponse> {
-  const response = await auditFetch(`${AUDIT_API_BASE}/record`, {
+  const data = await auditFetch(auditApiUrl("/record"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     signal,
   })
-  return (await response.json()) as AuditRecordResponse
+  if (typeof data.recorded !== "boolean" || !data.integrity || typeof data.integrity !== "object") {
+    throw new AuditApiError(502, "invalid_response", "Audit service returned a malformed audit record response.")
+  }
+  return data as unknown as AuditRecordResponse
 }
 
 function escapeRegExp(value: string) {

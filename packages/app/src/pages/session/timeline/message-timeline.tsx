@@ -1126,6 +1126,7 @@ export function MessageTimeline(props: {
           isFinalReply: true,
           rawText: rawAssistantText(parts),
           text: cleanAssistantText(parts),
+          requireMarker: resolved === "plan",
         })
       })
     })
@@ -1503,9 +1504,11 @@ export function MessageTimeline(props: {
                     </Show>
                     <Show when={!parsedHuddle() && !parsedMeeting() && parsedDocContext()}>
                       {(parsed) => (
-                        <div class="openbio-doc-message-chip-row">
-                          <OpenBioDocMessageChip doc={parsed().doc} />
-                        </div>
+                        <Show when={!parsed().doc.implicit}>
+                          <div class="openbio-doc-message-chip-row">
+                            <OpenBioDocMessageChip doc={parsed().doc} />
+                          </div>
+                        </Show>
                       )}
                     </Show>
                     <Show

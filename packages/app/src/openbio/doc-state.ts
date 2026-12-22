@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
 import {
   fetchWorkspacePdfBlob,
+  isArchivedDocPath,
   listWorkspacePdfs,
   resolveRequestedPdfPath,
   type AttachedPdfContext,
@@ -84,6 +85,54 @@ export function consumeAttachedDoc() {
   const current = attachedDocState()
   if (current) setAttachedDocState(null)
   return current
+}
+
+export function openDocTabsContext(): {
+  activeTab: string
+  openTabs: string[]
+  activeEntry?: WorkspacePdfEntry
+} | null {
+  if (!persistedState.open) return null
+  const tabs = [...persistedState.tabs]
+  if (tabs.length === 0) return null
+  const activeTab =
+    persistedState.activeTab && tabs.includes(persistedState.activeTab) ? persistedState.activeTab : tabs[0]!
+  const activeEntry = state.files.find((entry) => entry.path === activeTab)
+  return {
+    activeTab,
+    openTabs: tabs.filter((path) => path !== activeTab),
+    ...(activeEntry ? { activeEntry } : {}),
+  }
+}
+
+export function consumePromptDocContext(action: "plan" | "agent"): AttachedPdfContext | null {
+  const attached = consumeAttachedDoc()
+  const tabs = openDocTabsContext()
+  if (attached) {
+    if (!tabs) return attached
+    const activeTab = tabs.activeTab !== attached.pdfPath ? tabs.activeTab : undefined
+    const openTabs = tabs.openTabs.filter(
+      (path) => path !== attached.pdfPath && path !== activeTab,
+    )
+    if (!activeTab && openTabs.length === 0) return attached
+    return {
+      ...attached,
+      ...(activeTab ? { activeTab } : {}),
+      ...(openTabs.length > 0 ? { openTabs } : {}),
+    }
+  }
+  if (!tabs) return null
+  const activeEntry = tabs.activeEntry
+  const name = activeEntry?.name ?? tabs.activeTab.split("/").at(-1) ?? tabs.activeTab
+  return {
+    pdfPath: tabs.activeTab,
+    name,
+    ...(activeEntry?.companionSourcePath ? { companionSourcePath: activeEntry.companionSourcePath } : {}),
+    ...((activeEntry?.archived ?? isArchivedDocPath(tabs.activeTab)) ? { archived: true } : {}),
+    action,
+    ...(tabs.openTabs.length > 0 ? { openTabs: tabs.openTabs } : {}),
+    implicit: true,
+  }
 }
 
 function clampWidth(value: number) {

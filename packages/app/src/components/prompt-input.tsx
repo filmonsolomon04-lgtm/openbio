@@ -82,7 +82,7 @@ import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { useOpenBioMode } from "@/openbio/pair"
 import { wrapMessageWithDocContext } from "@/openbio/doc-client"
-import { consumeAttachedDoc } from "@/openbio/doc-state"
+import { consumePromptDocContext } from "@/openbio/doc-state"
 import { OpenBioDocAttachmentPill } from "@/openbio/doc-attachment"
 import { showToast } from "@/utils/toast"
 import { ImagePreview } from "@opencode-ai/ui/image-preview"
@@ -1240,7 +1240,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         if (chat || shell || trimmedStart.startsWith("/") || text.trim().length === 0) {
           return { prompt: current, text, agent }
         }
-        const doc = consumeAttachedDoc()
+        const doc = consumePromptDocContext(openbio.mode() === "plan" ? "plan" : "agent")
         if (!doc) return { prompt: current, text, agent }
         const wrapped = wrapMessageWithDocContext(text, doc)
         const nonText = current.filter((part) => part.type !== "text")

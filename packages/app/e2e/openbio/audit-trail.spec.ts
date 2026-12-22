@@ -155,6 +155,7 @@ test.describe("OpenBio 21 CFR Part 11-style edit audit trail", () => {
     const created: Array<{ sessionID: string; body: Record<string, unknown> }> = []
     const auditRecords: Array<{ body: Record<string, unknown>; header: string | undefined }> = []
     const auditLists: Array<{ header: string | undefined }> = []
+    const auditRequestUrls: string[] = []
     const externalRequests: string[] = []
     const pendingEvents: Array<{ directory: string; payload: Record<string, unknown> }> = []
     const messagesBySession = new Map<string, MockMessage[]>()
@@ -342,6 +343,7 @@ test.describe("OpenBio 21 CFR Part 11-style edit audit trail", () => {
         }
 
         if (path.startsWith("/api/openbio/audit/")) {
+          auditRequestUrls.push(request.url())
           const header = request.headers()["x-openbio-audit"]
           if (path === "/api/openbio/audit/list" && request.method() === "GET") {
             auditLists.push({ header })
@@ -439,7 +441,11 @@ test.describe("OpenBio 21 CFR Part 11-style edit audit trail", () => {
         { directory },
       )
 
-      await page.goto(`/${base64Encode(directory)}/session/${agentSessionID}`)
+      const serverHost = process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"
+      const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+      const serverKey = `http://${serverHost}:${serverPort}`
+      await page.goto(`/server/${base64Encode(serverKey)}/session/${agentSessionID}`)
+      await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_openbio_audit_agent$/)
 
       const composer = page.locator('[data-component="openbio-composer"]')
       const modeToggle = page.locator('[data-component="openbio-mode-toggle"]')
@@ -624,6 +630,15 @@ test.describe("OpenBio 21 CFR Part 11-style edit audit trail", () => {
       expect(auditLists).toHaveLength(listsBeforeChat)
       expect(auditRecords.every((request) => request.header === "1")).toBe(true)
       expect(auditLists.every((request) => request.header === "1")).toBe(true)
+      expect(auditRequestUrls.length).toBeGreaterThan(0)
+      const uiOrigin = new URL(page.url()).origin
+      for (const requestUrl of auditRequestUrls) {
+        const parsed = new URL(requestUrl)
+        expect(parsed.origin).toBe(uiOrigin)
+        expect(parsed.pathname.startsWith("/api/openbio/audit/")).toBe(true)
+        expect(parsed.pathname).not.toContain("/server/")
+        expect(parsed.port).not.toBe("4096")
+      }
       expect(externalRequests).toEqual([])
     } finally {
       rmSync(directory, { recursive: true, force: true })

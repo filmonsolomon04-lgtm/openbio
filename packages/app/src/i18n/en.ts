@@ -1388,4 +1388,6 @@ export const dict = {
   "openbio.huddle.agendaLabel": "Brief agenda / overview (optional)",
   "openbio.huddle.agendaPlaceholder": "Optional: jot a few lines about the call plan, or leave blank and explain verbally.",
   "openbio.huddle.writtenActionPlanLabel": "Written Action Plan (edit before approving)",
+  "openbio.audit.integrityUnavailable": "Chain Status Unavailable",
+  "openbio.audit.loadErrorTitle": "Audit trail unavailable",
 }

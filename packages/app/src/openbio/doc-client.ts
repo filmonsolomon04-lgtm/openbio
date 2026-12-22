@@ -26,37 +26,78 @@ export type AttachedPdfContext = {
   companionSourcePath?: string
   archived?: boolean
   action: "plan" | "agent"
+  activeTab?: string
+  openTabs?: string[]
+  implicit?: boolean
 }
 
 const OPENBIO_DOC_CONTEXT_PREFIX = "[[OPENBIO_DOC_CONTEXT:"
 const OPENBIO_DOC_CONTEXT_SEPARATOR = "--- OPENBIO USER MESSAGE ---"
 const OPENBIO_DOC_CONTEXT_HEADER_RE = /\[\[\s*OPENBIO_DOC_CONTEXT\s*:\s*([\s\S]*?)\s*\]\]/
 
+function openTabsGuidance(doc: AttachedPdfContext): string {
+  const activeTab = doc.activeTab && doc.activeTab !== doc.pdfPath ? doc.activeTab : undefined
+  const otherTabs = doc.openTabs?.filter((path) => path && path !== doc.pdfPath && path !== activeTab) ?? []
+  const parts: string[] = []
+  if (doc.implicit) {
+    parts.push(
+      `OpenBio hidden open-tabs context: the user currently has PDF tabs open in the split-screen viewer. Active PDF tab: ${doc.pdfPath}.`,
+    )
+  } else if (activeTab) {
+    parts.push(`The currently active PDF tab in the viewer is ${activeTab}.`)
+  }
+  if (otherTabs.length > 0) parts.push(`Other open PDF tabs: ${otherTabs.join(", ")}.`)
+  if (parts.length === 0) return ""
+  if (doc.implicit) {
+    parts.push(
+      "Use this lightweight tab context quietly when relevant, and do not mention internal folder paths or archive-selection logic.",
+    )
+  } else if (otherTabs.length > 0 || activeTab) {
+    parts.push("Use this lightweight tab context quietly when relevant.")
+  }
+  return parts.join(" ")
+}
+
 function docContextGuidance(doc: AttachedPdfContext): string {
+  if (doc.implicit) {
+    return (
+      openTabsGuidance(doc) ||
+      `OpenBio hidden open-tabs context: the user is viewing the PDF tab ${doc.pdfPath}.`
+    )
+  }
+  let base: string
   if (doc.action === "plan") {
     if (doc.companionSourcePath) {
-      return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Read the editable source file ${doc.companionSourcePath} instead of the binary PDF, and summarize concise recommended changes without editing files.`
+      base = `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Read the editable source file ${doc.companionSourcePath} instead of the binary PDF, and summarize concise recommended changes without editing files.`
+    } else {
+      base = `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Do not attempt to read the binary PDF directly; propose concise, actionable revisions and checks.`
     }
-    return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Do not attempt to read the binary PDF directly; propose concise, actionable revisions and checks.`
+  } else if (doc.companionSourcePath) {
+    base = `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Read and edit the source file ${doc.companionSourcePath} instead of the binary PDF, then regenerate ${doc.pdfPath} after source edits. Never overwrite or edit the binary PDF directly.`
+  } else {
+    const draftPath = doc.pdfPath.replace(/\.pdf$/i, ".md")
+    base = `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}, which has no editable source file. Do not overwrite the binary PDF directly; instead propose revisions or draft notes in a new file such as ${draftPath}.`
   }
-  if (doc.companionSourcePath) {
-    return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Read and edit the source file ${doc.companionSourcePath} instead of the binary PDF, then regenerate ${doc.pdfPath} after source edits. Never overwrite or edit the binary PDF directly.`
-  }
-  const draftPath = doc.pdfPath.replace(/\.pdf$/i, ".md")
-  return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}, which has no editable source file. Do not overwrite the binary PDF directly; instead propose revisions or draft notes in a new file such as ${draftPath}.`
+  const tabs = openTabsGuidance(doc)
+  return tabs ? `${base} ${tabs}` : base
 }
 
 export function wrapMessageWithDocContext(userText: string, doc: AttachedPdfContext): string {
+  const activeTab = doc.activeTab && doc.activeTab !== doc.pdfPath ? doc.activeTab : undefined
+  const openTabs = [...new Set((doc.openTabs ?? []).filter((path) => path && path !== doc.pdfPath && path !== activeTab))]
   const compact = {
     pdfPath: doc.pdfPath,
     name: doc.name,
     ...(doc.companionSourcePath ? { companionSourcePath: doc.companionSourcePath } : {}),
     archived: doc.archived === true,
     action: doc.action,
+    ...(activeTab ? { activeTab } : {}),
+    ...(openTabs.length > 0 ? { openTabs } : {}),
+    ...(doc.implicit ? { implicit: true } : {}),
   }
   return [
     `${OPENBIO_DOC_CONTEXT_PREFIX} ${JSON.stringify(compact)}]]`,
-    docContextGuidance(doc),
+    docContextGuidance({ ...doc, activeTab, openTabs }),
     OPENBIO_DOC_CONTEXT_SEPARATOR,
     userText,
   ].join("\n")
@@ -88,6 +129,15 @@ export function parseDocContextMessage(
       ? { companionSourcePath: record.companionSourcePath }
       : {}),
     ...(typeof record.archived === "boolean" ? { archived: record.archived } : {}),
+    ...(typeof record.activeTab === "string" && record.activeTab ? { activeTab: record.activeTab } : {}),
+    ...(Array.isArray(record.openTabs)
+      ? {
+          openTabs: record.openTabs.filter(
+            (item): item is string => typeof item === "string" && item.length > 0,
+          ),
+        }
+      : {}),
+    ...(record.implicit === true ? { implicit: true } : {}),
   }
   const afterHeader = rawText.slice(header.index + header[0].length)
   const separatorIndex = afterHeader.indexOf(OPENBIO_DOC_CONTEXT_SEPARATOR)
@@ -220,6 +270,19 @@ export function formatPdfPromptBridge(input: {
 
 const OPEN_DOC_DIRECTIVE_RE = /\[\[\s*OPEN_DOC\s*:\s*([^\]\r\n]*?)\s*\]\]/gi
 const OPEN_DOC_STRIP_RE = /\[\[\s*OPEN_DOC\s*:[^\]\r\n]*?\]\]/gi
+export const READY_FOR_AGENT_MARKER = "[[READY_FOR_AGENT]]"
+const READY_FOR_AGENT_RE = /\[\[\s*READY_FOR_AGENT\s*\]\]/gi
+
+export function hasReadyForAgentMarker(text: string): boolean {
+  if (!text) return false
+  READY_FOR_AGENT_RE.lastIndex = 0
+  return READY_FOR_AGENT_RE.test(text)
+}
+
+export function stripReadyForAgentMarker(text: string): string {
+  if (!text) return ""
+  return text.replace(READY_FOR_AGENT_RE, "")
+}
 
 export function normalizeOpenDocDirectivePath(raw: string): string | undefined {
   let value = raw.trim()
@@ -259,7 +322,7 @@ export function extractOpenDocDirectives(text: string): string[] {
 export function stripOpenDocDirectives(text: string): string {
   if (!text) return ""
   const docContext = parseDocContextMessage(text)
-  if (docContext) return docContext.userText.trim()
+  if (docContext) return stripReadyForAgentMarker(docContext.userText).trim()
   let working = text
   const header = working.match(OPENBIO_DOC_CONTEXT_HEADER_RE)
   if (header && header.index !== undefined) {
@@ -274,7 +337,7 @@ export function stripOpenDocDirectives(text: string): string {
       working = working.slice(0, header.index) + user
     }
   }
-  const stripped = working.replace(OPEN_DOC_STRIP_RE, "")
+  const stripped = working.replace(OPEN_DOC_STRIP_RE, "").replace(READY_FOR_AGENT_RE, "")
   return stripped
     .replace(/[ \t]+\n/g, "\n")
     .replace(/[ \t]{2,}/g, " ")

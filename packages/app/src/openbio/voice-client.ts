@@ -179,9 +179,32 @@ function normalizeIdentifierCodes(input: string): string {
   })
 }
 
+const SPOKEN_FILE_EXTENSIONS =
+  "pdf|md|markdown|json|csv|docx?|txt|xlsx?|xml|ya?ml"
+const SPOKEN_PARENTHETICAL_FILE_RE = new RegExp(
+  `\\(\\s*[^()\\n]*?\\.(?:${SPOKEN_FILE_EXTENSIONS})\\s*\\)`,
+  "gi",
+)
+const SPOKEN_STANDALONE_FILE_RE = new RegExp(
+  `(^|[\\s(\"'\\[])((?:[A-Za-z0-9._-]+\\/)*[A-Za-z0-9._-]+\\.(?:${SPOKEN_FILE_EXTENSIONS}))(?=$|[\\s)\"'.,;:!?\\]])`,
+  "gi",
+)
+
 export function normalizeBiotechSpeechText(text: string): string {
   if (!text) return ""
-  let value = text.replace(/\r\n?/g, "\n").replace(/`/g, "")
+  let value = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/`/g, "")
+    .replace(/\[\[\s*READY_FOR_AGENT\s*\]\]/gi, " ")
+
+  // Strip parenthetical filenames/paths completely, then speak standalone filenames as plain words.
+  value = value.replace(SPOKEN_PARENTHETICAL_FILE_RE, " ")
+  value = value.replace(SPOKEN_STANDALONE_FILE_RE, (match, prefix: string, filePath: string) => {
+    const basename = filePath.split("/").pop() ?? filePath
+    const withoutExtension = basename.replace(/\.[A-Za-z0-9]+$/, "")
+    const spoken = withoutExtension.replace(/[_-]+/g, " ").replace(/\.+/g, " ").replace(/\s+/g, " ").trim()
+    return `${prefix}${spoken}`
+  })
 
   // Regulatory pathways and citations.
   value = value.replace(/505\s*\(\s*b\s*\)\s*\(\s*2\s*\)/gi, "five oh five b two")
@@ -343,12 +366,24 @@ const SPEECH_ABBREVIATIONS = new Set([
   "inc",
   "ltd",
   "etc",
+  "sec",
+  "ref",
+  "vol",
+  "corp",
+  "co",
+  "u.s.a",
+  "m.d",
+  "ph.d",
+  "b.s",
+  "m.s",
 ])
 
 function isAbbreviationBeforePeriod(before: string) {
+  if (/\bet\s+al$/i.test(before)) return true
   const token = before.match(/([A-Za-z][A-Za-z.]*)$/)?.[1]
   if (!token) return false
   if (token.length === 1 && token === token.toUpperCase()) return true
+  if (/^[A-Z](?:\.[A-Z])+$/.test(token)) return true
   return SPEECH_ABBREVIATIONS.has(token.toLowerCase())
 }
 

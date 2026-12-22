@@ -5123,11 +5123,20 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
 
 .openbio-doc-tabbar {
   display: flex;
-  align-items: stretch;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-height: 36px;
   padding: 5px 8px;
   border-bottom: 1px solid #eef2f4;
+}
+
+.openbio-doc-status-group {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
 }
 
 .openbio-doc-browse-btn {
@@ -6223,4 +6232,10 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   .openbio-audit-meta-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.openbio-audit-integrity-unavailable {
+  border-color: #d7e0e4;
+  background: #f4f7f8;
+  color: #52666f;
 }

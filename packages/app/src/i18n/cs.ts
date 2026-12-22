@@ -1400,4 +1400,6 @@ export const dict = {
   "openbio.audit.viewDiff": "View diff",
   "openbio.audit.timestamp": "UTC timestamp",
   "openbio.audit.integrityChecked": "{{count}} entries checked",
+  "openbio.audit.integrityUnavailable": "Chain Status Unavailable",
+  "openbio.audit.loadErrorTitle": "Audit trail unavailable",
 }

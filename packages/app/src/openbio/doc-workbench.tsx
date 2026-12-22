@@ -8,17 +8,10 @@ import {
   createAutoOpenDocTracker,
   extractOpenDocDirectives,
   isArchivedDocPath,
-  type AttachedPdfContext,
   type WorkspacePdfEntry,
 } from "./doc-client"
-import {
-  attachDocToComposer,
-  useDocWorkbench,
-  useDocWorkbenchHeader,
-  type DocWorkbenchController,
-} from "./doc-state"
+import { useDocWorkbench, useDocWorkbenchHeader, type DocWorkbenchController } from "./doc-state"
 import { useOpenBioPair, type OpenBioPairController } from "./pair"
-import { requestPromptFocus } from "./virtual-team-state"
 
 function parentFolder(relPath: string) {
   const index = relPath.lastIndexOf("/")
@@ -224,22 +217,6 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
     window.addEventListener("pointerup", onUp)
   }
 
-  const bridgeToComposer = async (action: "plan" | "agent") => {
-    const pdfPath = activePath()
-    if (!pdfPath) return
-    const entry = activeEntry()
-    const doc: AttachedPdfContext = {
-      pdfPath,
-      name: entry?.name ?? displayName(pdfPath),
-      ...(entry?.companionSourcePath ? { companionSourcePath: entry.companionSourcePath } : {}),
-      archived: entry ? entryArchived(entry) : isArchivedDocPath(pdfPath),
-      action,
-    }
-    await props.openbio.select(action === "plan" ? "plan" : "agent")
-    attachDocToComposer(doc)
-    window.setTimeout(() => requestPromptFocus(), 60)
-  }
-
   const openTab = () => {
     const url = workbench.state.rawBlobUrl
     if (!url) return
@@ -370,6 +347,42 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
               }}
             </For>
           </div>
+          <Show when={activePath()}>
+            <div class="openbio-doc-status-group" data-testid="openbio-doc-status-group">
+              <Show when={activeArchived()}>
+                <span
+                  data-testid="openbio-doc-active-archived-badge"
+                  class="openbio-doc-archived-badge"
+                >
+                  {language.t("openbio.doc.archived")}
+                </span>
+              </Show>
+              <Show when={isChat()}>
+                <span data-testid="openbio-doc-chat-isolated-badge" class="openbio-doc-chat-isolated">
+                  Chat AI cannot access project files
+                </span>
+              </Show>
+              <span data-testid="openbio-doc-readonly-pill" class="openbio-doc-readonly-pill">
+                Read-only PDF
+              </span>
+              <Show when={workbench.state.pdfUpdatedNotice}>
+                {(notice) => (
+                  <span data-testid="openbio-doc-updated-pill" class="openbio-doc-updated-pill" role="status">
+                    {notice()}
+                  </span>
+                )}
+              </Show>
+              <button
+                type="button"
+                data-testid="openbio-doc-open-tab-btn"
+                class="openbio-doc-chip-btn"
+                disabled={!workbench.state.rawBlobUrl}
+                onClick={openTab}
+              >
+                Open in Tab
+              </button>
+            </div>
+          </Show>
           <button
             type="button"
             data-testid="openbio-doc-collapse-btn"
@@ -381,66 +394,6 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
             «
           </button>
         </div>
-
-        <Show when={activePath()}>
-          <div class="openbio-doc-action-bar" data-testid="openbio-doc-action-bar">
-            <Show
-              when={!isChat()}
-              fallback={
-                <span data-testid="openbio-doc-chat-isolated-badge" class="openbio-doc-chat-isolated">
-                  Chat AI cannot access project files
-                </span>
-              }
-            >
-              <button
-                type="button"
-                data-testid="openbio-doc-review-plan-btn"
-                class="openbio-doc-action-btn"
-                disabled={workbench.state.pdfLoading}
-                onClick={() => void bridgeToComposer("plan")}
-              >
-                Suggest Edits in Plan
-              </button>
-              <button
-                type="button"
-                data-testid="openbio-doc-edit-agent-btn"
-                class="openbio-doc-action-btn openbio-doc-action-primary"
-                disabled={workbench.state.pdfLoading}
-                onClick={() => void bridgeToComposer("agent")}
-              >
-                Send Edit to Agent →
-              </button>
-            </Show>
-            <Show when={activeArchived()}>
-              <span
-                data-testid="openbio-doc-active-archived-badge"
-                class="openbio-doc-archived-badge"
-              >
-                {language.t("openbio.doc.archived")}
-              </span>
-            </Show>
-            <span data-testid="openbio-doc-readonly-pill" class="openbio-doc-readonly-pill">
-              Read-only PDF
-            </span>
-            <Show when={workbench.state.pdfUpdatedNotice}>
-              {(notice) => (
-                <span data-testid="openbio-doc-updated-pill" class="openbio-doc-updated-pill" role="status">
-                  {notice()}
-                </span>
-              )}
-            </Show>
-            <div class="openbio-doc-action-spacer" />
-            <button
-              type="button"
-              data-testid="openbio-doc-open-tab-btn"
-              class="openbio-doc-chip-btn"
-              disabled={!workbench.state.rawBlobUrl}
-              onClick={openTab}
-            >
-              Open in Tab
-            </button>
-          </div>
-        </Show>
       </header>
 
       <Show when={pickerOpen()}>

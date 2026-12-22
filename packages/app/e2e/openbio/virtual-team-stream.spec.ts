@@ -122,7 +122,7 @@ const assistantMessage = {
       sessionID: directorSessionID,
       messageID: "msg_vt_stream_assistant",
       type: "text",
-      text: "Elena summary: Bob confirmed the endpoints need tighter alignment before endorsement.",
+      text: "Elena summary: Bob confirmed the endpoints need tighter alignment before endorsement.\n[[READY_FOR_AGENT]]",
     },
   ],
 }
@@ -313,6 +313,7 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       await expect(specialistCard).toContainText("primary endpoint and estimand")
       await expect(specialistCard.locator("[data-openbio-avatar='bob-biostats'][data-avatar-mode='photo'] img")).toBeVisible()
 
+      await expect(page.locator("body")).not.toContainText("[[READY_FOR_AGENT")
       const sendToAgent = page.locator('[data-action="openbio-send-to-agent"]')
       await expect(sendToAgent).toBeVisible()
       await expect(sendToAgent).toHaveText("Send to Agent →")
@@ -347,6 +348,7 @@ test.describe("OpenBio Virtual Team stream attribution and Plan routing", () => 
       )
       await expect(agentEditor).toContainText("Execute the following plan from Plan mode:")
       await expect(agentEditor).toContainText("Elena summary: Bob confirmed")
+      await expect(agentEditor).not.toContainText("READY_FOR_AGENT")
       await expect(agentEditor).toBeFocused()
       expect(created.some((item) => item.sessionID === newAgentSessionID && item.body.agent === "build")).toBe(true)
       expect(prompts.some((item) => item.sessionID === newAgentSessionID)).toBe(false)

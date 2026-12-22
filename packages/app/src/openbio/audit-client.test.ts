@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  auditApiUrl,
   createAuditRecordTracker,
   extractAuditReasonAndReviewers,
   formatAuditLedgerCsv,
@@ -138,5 +139,21 @@ describe("formatAuditLedgerCsv", () => {
     expect(csv).toContain("docs/ctd.md")
     expect(csv).toContain(`${"a".repeat(64)}->${"b".repeat(64)}`)
     expect(csv).toContain("c".repeat(64))
+  })
+})
+
+
+describe("auditApiUrl", () => {
+  test("always targets the OpenBio UI origin root API path even from nested routes", () => {
+    const raw = auditApiUrl("/list", { directory: "/tmp/project" })
+    const url = new URL(raw, "http://127.0.0.1:4444")
+    if (window.location.origin && window.location.origin !== "null") {
+      expect(url.origin).toBe(window.location.origin)
+    }
+    expect(raw.startsWith("/api/openbio/audit/list")).toBe(true)
+    expect(url.pathname).toBe("/api/openbio/audit/list")
+    expect(url.searchParams.get("directory")).toBe("/tmp/project")
+    expect(url.pathname).not.toContain("/server/")
+    expect(url.port).not.toBe("4096")
   })
 })

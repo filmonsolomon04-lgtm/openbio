@@ -21,13 +21,14 @@ const labels: HandoffLabels = {
 }
 
 describe("shouldShowPlanToAgentButton", () => {
-  const actionablePlan = [
+  const actionablePlanBody = [
     "## Action Plan",
     "",
     "1. Tighten the CMC stability narrative and align release specifications.",
     "2. Update the clinical endpoint table and cross-check the biostatistical assumptions.",
     "3. Ask Sophie (Regulatory Affairs) to review the FDA briefing package before handoff.",
   ].join("\n")
+  const actionablePlan = `${actionablePlanBody}\n\n[[READY_FOR_AGENT]]`
 
   test("is hidden while streaming, incomplete, thinking, or on intermediate tool-only messages", () => {
     expect(
@@ -35,7 +36,7 @@ describe("shouldShowPlanToAgentButton", () => {
         completed: false,
         streaming: true,
         rawText: actionablePlan,
-        text: actionablePlan,
+        text: actionablePlanBody,
       }),
     ).toBe(false)
     expect(
@@ -43,7 +44,7 @@ describe("shouldShowPlanToAgentButton", () => {
         completed: true,
         streaming: true,
         rawText: actionablePlan,
-        text: actionablePlan,
+        text: actionablePlanBody,
       }),
     ).toBe(false)
     expect(
@@ -51,7 +52,7 @@ describe("shouldShowPlanToAgentButton", () => {
         completed: true,
         thinking: true,
         rawText: actionablePlan,
-        text: actionablePlan,
+        text: actionablePlanBody,
       }),
     ).toBe(false)
     expect(
@@ -59,7 +60,7 @@ describe("shouldShowPlanToAgentButton", () => {
         completed: true,
         isFinalReply: false,
         rawText: actionablePlan,
-        text: actionablePlan,
+        text: actionablePlanBody,
       }),
     ).toBe(false)
     expect(
@@ -88,33 +89,67 @@ describe("shouldShowPlanToAgentButton", () => {
     ).toBe(false)
   })
 
-  test("shows one clean handoff on completed actionable Plan replies and long directive reviews", () => {
+  test("shows Send to Agent only when the completed reply contains [[READY_FOR_AGENT]]", () => {
     expect(
       shouldShowPlanToAgentButton({
         completed: true,
         isFinalReply: true,
         rawText: actionablePlan,
-        text: actionablePlan,
+        text: cleanAssistantText([
+          { type: "text", text: actionablePlan },
+        ] as unknown as Part[]),
       }),
     ).toBe(true)
-    const longReview = `${"Review the regulatory briefing section carefully. ".repeat(10)} [[OPEN_DOC: regulatory/pind_briefing.pdf]]`
+    const longReviewWithMarker = `${"Review the regulatory briefing section carefully. ".repeat(10)} [[OPEN_DOC: regulatory/pind_briefing.pdf]]\n[[READY_FOR_AGENT]]`
     expect(
       shouldShowPlanToAgentButton({
         completed: true,
         isFinalReply: true,
-        rawText: longReview,
+        rawText: longReviewWithMarker,
       }),
     ).toBe(true)
-    const listedWithDirective = `Here is the opened PDF. [[OPEN_DOC: drafts/a.pdf]]\n\n- Edit the clinical section.\n- Recompile the PDF.`
+    const listedWithMarker = `Here is the opened PDF. [[OPEN_DOC: drafts/a.pdf]]\n\n- Edit the clinical section.\n- Recompile the PDF.\n\n[[READY_FOR_AGENT]]`
     expect(
       shouldShowPlanToAgentButton({
         completed: true,
-        rawText: listedWithDirective,
+        rawText: listedWithMarker,
       }),
     ).toBe(true)
     expect(
       rawAssistantText([{ type: "text", text: "Opened [[OPEN_DOC: drafts/a.pdf]]" }] as unknown as Part[]),
     ).toBe("Opened [[OPEN_DOC: drafts/a.pdf]]")
+    expect(
+      cleanAssistantText(
+        [{ type: "text", text: `${actionablePlanBody}\n\n[[READY_FOR_AGENT]]` }] as unknown as Part[],
+      ),
+    ).toBe(actionablePlanBody)
+  })
+
+  test("hides Send to Agent for Q&A, lookups, and open-file replies without [[READY_FOR_AGENT]]", () => {
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        isFinalReply: true,
+        rawText: "The PIND number is PIND 172578.",
+        text: "The PIND number is PIND 172578.",
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        isFinalReply: true,
+        rawText: "Here's the current PIND meeting request — I've opened it in the viewer for you.",
+        text: "Here's the current PIND meeting request — I've opened it in the viewer for you.",
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        isFinalReply: true,
+        rawText: `${actionablePlanBody}`,
+        text: actionablePlanBody,
+      }),
+    ).toBe(false)
   })
 })
 
@@ -133,8 +168,9 @@ describe("OpenBio handoff limits", () => {
     expect(memo.length).toBeGreaterThan(8000)
     expect(memo.length).toBeLessThan(12000)
 
-    const prompt = formatPlanToAgentPrompt(memo, labels)
+    const prompt = formatPlanToAgentPrompt(`${memo}\n\n[[READY_FOR_AGENT]]`, labels)
     expect(prompt).toBe(`${labels.planToAgentPrefix}\n\n${memo}`)
+    expect(prompt).not.toContain("READY_FOR_AGENT")
     expect(prompt).not.toContain(HANDOFF_TRUNCATION_NOTE)
     expect(prompt).toContain("## Section 1 — Specialist review")
     expect(prompt).toContain("## Section 30 — Specialist review")

@@ -124,7 +124,7 @@ const handoffAssistantText = (text: string) => {
     return "AGENT_CLEAN_SUMMARY implemented the requested change and updated the test coverage."
   }
   if (text.includes("PLAN_HANDOFF_MARKER")) {
-    return "PLAN_CLEAN_STEPS first inspect the workspace, then draft the staged implementation plan."
+    return "PLAN_CLEAN_STEPS first inspect the workspace, then draft the staged implementation plan.\n\n[[READY_FOR_AGENT]]"
   }
   if (text.includes("CHAT_HANDOFF_MARKER")) {
     return "CHAT_CLEAN_ONLY this chat reply stays isolated from Agent and Plan."
@@ -855,6 +855,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(page).toHaveURL(new RegExp(resetPlanSessionID))
       await expect(plan).toHaveAttribute("aria-pressed", "true")
       await expect(page.getByText(/PLAN_CLEAN_STEPS/)).toBeVisible()
+      await expect(page.locator("body")).not.toContainText("[[READY_FOR_AGENT")
       const sendToAgent = page.locator('[data-action="openbio-send-to-agent"]')
       await expect(sendToAgent).toBeVisible()
       const requestsBeforeSend = handoffPromptRequests
@@ -865,6 +866,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       const handoffAgentEditor = composer.locator('[data-component="prompt-input"][contenteditable="true"]')
       await expect(handoffAgentEditor).toContainText("Execute the following plan from Plan mode:")
       await expect(handoffAgentEditor).toContainText("PLAN_CLEAN_STEPS")
+      await expect(handoffAgentEditor).not.toContainText("READY_FOR_AGENT")
       await expect(handoffAgentEditor).toBeFocused()
       const planHandoffText = await handoffAgentEditor.innerText()
       expect(planHandoffText).not.toContain("REASONING_SECRET")

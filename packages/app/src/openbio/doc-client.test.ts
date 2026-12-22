@@ -3,10 +3,13 @@ import {
   createAutoOpenDocTracker,
   extractOpenDocDirectives,
   formatPdfPromptBridge,
+  hasReadyForAgentMarker,
   isArchivedDocPath,
   parseDocContextMessage,
+  READY_FOR_AGENT_MARKER,
   resolveRequestedPdfPath,
   stripOpenDocDirectives,
+  stripReadyForAgentMarker,
   wrapMessageWithDocContext,
   type AttachedPdfContext,
   type WorkspacePdfEntry,
@@ -84,6 +87,49 @@ describe("stripOpenDocDirectives", () => {
     const wrapped = wrapMessageWithDocContext("Tighten the clinical summary.", doc)
     expect(stripOpenDocDirectives(wrapped)).toBe("Tighten the clinical summary.")
     expect(stripOpenDocDirectives(wrapped)).not.toContain("OPENBIO_DOC_CONTEXT")
+  })
+})
+
+describe("READY_FOR_AGENT marker helpers", () => {
+  test("detects and strips the execution-plan marker", () => {
+    const text = "Plan step one.\n[[READY_FOR_AGENT]]"
+    expect(READY_FOR_AGENT_MARKER).toBe("[[READY_FOR_AGENT]]")
+    expect(hasReadyForAgentMarker(text)).toBe(true)
+    expect(hasReadyForAgentMarker("No marker here.")).toBe(false)
+    expect(stripReadyForAgentMarker(text).trim()).toBe("Plan step one.")
+    expect(stripOpenDocDirectives(text)).toBe("Plan step one.")
+    expect(stripOpenDocDirectives("Opened [[OPEN_DOC: drafts/a.pdf]] [[READY_FOR_AGENT]]")).toBe(
+      "Opened",
+    )
+  })
+})
+
+describe("open-tab hidden context", () => {
+  test("wraps implicit open tabs without duplicating the active PDF and strips for display", () => {
+    const wrapped = wrapMessageWithDocContext("Summarize the open tabs.", {
+      pdfPath: "drafts/pind_meeting_request.pdf",
+      name: "pind_meeting_request.pdf",
+      action: "plan",
+      openTabs: ["regulatory/pind_briefing.pdf", "drafts/pind_meeting_request.pdf"],
+      implicit: true,
+    })
+    const parsed = parseDocContextMessage(wrapped)
+    expect(parsed?.doc.implicit).toBe(true)
+    expect(parsed?.doc.openTabs).toEqual(["regulatory/pind_briefing.pdf"])
+    expect(parsed?.userText).toBe("Summarize the open tabs.")
+    expect(wrapped).not.toContain("drafts/pind_meeting_request.pdf, drafts/pind_meeting_request.pdf")
+
+    const explicit = wrapMessageWithDocContext("Edit this.", {
+      pdfPath: "drafts/pind_meeting_request.pdf",
+      name: "pind_meeting_request.pdf",
+      action: "agent",
+      activeTab: "drafts/pind_meeting_request.pdf",
+      openTabs: ["drafts/pind_meeting_request.pdf", "regulatory/pind_briefing.pdf"],
+    })
+    const parsedExplicit = parseDocContextMessage(explicit)
+    expect(parsedExplicit?.doc.activeTab).toBeUndefined()
+    expect(parsedExplicit?.doc.openTabs).toEqual(["regulatory/pind_briefing.pdf"])
+    expect(explicit).toContain("regulatory/pind_briefing.pdf")
   })
 })
 

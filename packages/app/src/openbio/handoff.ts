@@ -1,7 +1,11 @@
 import type { Message, Part } from "@opencode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import type { Prompt } from "@/context/prompt-state"
-import { extractOpenDocDirectives, stripOpenDocDirectives } from "./doc-client"
+import {
+  hasReadyForAgentMarker,
+  stripOpenDocDirectives,
+  stripReadyForAgentMarker,
+} from "./doc-client"
 import { isPlanFamilyAgent } from "./virtual-team"
 
 export const HANDOFF_TEXT_LIMIT = 24000
@@ -82,31 +86,16 @@ export type ShouldShowPlanToAgentButtonInput = {
   isFinalReply?: boolean
   rawText?: string
   text?: string
-}
-
-function hasMultiItemActionList(text: string) {
-  const items = text
-    .split(/\r?\n/)
-    .filter((line) => /^\s*(?:[-*+•]|\d+[.)])\s+\S/.test(line))
-  return items.length >= 2
+  requireMarker?: boolean
 }
 
 export function shouldShowPlanToAgentButton(input: ShouldShowPlanToAgentButtonInput): boolean {
   if (!input.completed || input.streaming === true || input.thinking === true) return false
   if (input.isFinalReply === false) return false
   const raw = input.rawText ?? ""
-  const visible = (input.text ?? stripOpenDocDirectives(raw)).trim()
-  if (!visible) return false
-  const hasDirective =
-    extractOpenDocDirectives(raw).length > 0 || /\[\[\s*OPEN_DOC\s*:/i.test(raw)
-  if (
-    hasDirective &&
-    visible.length <= DOC_OPEN_ACK_LIMIT &&
-    !hasMultiItemActionList(visible)
-  ) {
-    return false
-  }
-  return true
+  if (input.requireMarker !== false && !hasReadyForAgentMarker(raw)) return false
+  const visible = stripOpenDocDirectives(input.text ?? raw).trim()
+  return visible.length > 0
 }
 
 export function modifiedFiles(diffs: readonly HandoffDiff[] | undefined) {
@@ -116,7 +105,7 @@ export function modifiedFiles(diffs: readonly HandoffDiff[] | undefined) {
 }
 
 export function formatPlanToAgentPrompt(text: string, labels: HandoffLabels) {
-  const clean = clip(text)
+  const clean = clip(stripReadyForAgentMarker(text))
   if (!clean) return labels.planToAgentPrefix
   return `${labels.planToAgentPrefix}\n\n${clean}`
 }

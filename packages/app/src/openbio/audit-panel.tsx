@@ -237,11 +237,15 @@ export function OpenBioAuditPanel() {
     return sorted.filter((entry) => auditEntrySearchText(entry).includes(query))
   })
 
-  const integrityValid = () => state.integrity()?.valid !== false && state.error() === null
+  const integrityValid = () => state.error() === null && state.integrity()?.valid === true
+  const integrityWarning = () => state.error() === null && state.integrity()?.valid === false
+  const integrityUnavailable = () => !integrityValid() && !integrityWarning()
   const integrityLabel = () =>
     integrityValid()
       ? language.t("openbio.audit.chainVerified")
-      : language.t("openbio.audit.integrityWarning")
+      : integrityWarning()
+        ? language.t("openbio.audit.integrityWarning")
+        : language.t("openbio.audit.integrityUnavailable")
 
   const projectLabel = () => {
     const projectName = sync().project?.name?.trim()
@@ -289,9 +293,12 @@ export function OpenBioAuditPanel() {
               </div>
               <span
                 data-testid="openbio-audit-integrity"
-                data-integrity={integrityValid() ? "valid" : "warning"}
+                data-integrity={integrityValid() ? "valid" : integrityWarning() ? "warning" : "unavailable"}
                 class="openbio-audit-integrity"
-                classList={{ "openbio-audit-integrity-warning": !integrityValid() }}
+                classList={{
+                  "openbio-audit-integrity-warning": integrityWarning(),
+                  "openbio-audit-integrity-unavailable": integrityUnavailable(),
+                }}
                 role="status"
               >
                 {integrityLabel()}
@@ -370,11 +377,13 @@ export function OpenBioAuditPanel() {
                 fallback={
                   <div class="openbio-audit-empty" data-testid="openbio-audit-empty">
                     <strong>
-                      {state.entries().length > 0
-                        ? language.t("openbio.audit.noResults")
-                        : language.t("openbio.audit.emptyTitle")}
+                      {state.error()
+                        ? language.t("openbio.audit.loadErrorTitle")
+                        : state.entries().length > 0
+                          ? language.t("openbio.audit.noResults")
+                          : language.t("openbio.audit.emptyTitle")}
                     </strong>
-                    <Show when={state.entries().length === 0}>
+                    <Show when={state.entries().length === 0 && !state.error()}>
                       <p>{language.t("openbio.audit.emptyBody")}</p>
                     </Show>
                     <Show when={state.loading()}>

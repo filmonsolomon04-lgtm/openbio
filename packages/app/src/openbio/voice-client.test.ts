@@ -516,3 +516,59 @@ describe("voice auto-speak preference and history guard", () => {
     expect(controller.state.autoplayNotice).toBeNull()
   })
 })
+
+describe("voice filename and readiness-marker speech safety", () => {
+  test("strips READY_FOR_AGENT and parenthetical filenames/paths from spoken text", () => {
+    const cleaned = cleanTextForSpeech(
+      "Here is the current PIND meeting request — I've opened it in the viewer for you. [[READY_FOR_AGENT]]",
+    )
+    expect(cleaned).not.toContain("READY_FOR_AGENT")
+    expect(cleaned).not.toContain("[[")
+    expect(cleaned).toContain("P I N D meeting request")
+
+    const files = normalizeBiotechSpeechText(
+      "Opened (`pind_briefing_package.pdf`) and (drafts/pind_meeting_request.pdf) and (briefing_package.md).",
+    )
+    expect(files).not.toContain("pind_briefing_package")
+    expect(files).not.toContain("pind_meeting_request")
+    expect(files).not.toContain("briefing_package")
+    expect(files).not.toContain(".pdf")
+    expect(files).not.toContain(".md")
+    expect(files).not.toContain("`")
+  })
+
+  test("speaks standalone filenames and paths as plain words without directories or extensions", () => {
+    const spoken = normalizeBiotechSpeechText(
+      "Open drafts/pind_briefing_package.pdf and regulatory_review_notes.md and data/results.json and summary.csv.",
+    )
+    expect(spoken).not.toContain("drafts")
+    expect(spoken).not.toContain(".pdf")
+    expect(spoken).not.toContain(".md")
+    expect(spoken).not.toContain(".json")
+    expect(spoken).not.toContain(".csv")
+    expect(spoken).not.toContain("_")
+    expect(spoken).not.toContain("/")
+    expect(spoken).toContain("pind briefing package")
+    expect(spoken).toContain("regulatory review notes")
+    expect(spoken).toContain("results")
+    expect(spoken).toContain("summary")
+  })
+
+  test("does not split TTS sentences on initials or common abbreviations", () => {
+    const text =
+      "Project Manager E. Andrew and Dr. Smith reviewed Fig. 2 (e.g., U.S. FDA, Ph.D., et al.) today. Next sentence starts here."
+    const spoken = cleanTextForSpeech(text)
+    const chunks = splitSpeechChunks(spoken)
+    expect(chunks[0]).toContain("E. Andrew")
+    expect(chunks[0]).toContain("Dr. Smith")
+    expect(chunks[0]).toContain("Fig. 2")
+    expect(chunks[0]).toContain("et al.) today.")
+    expect(chunks[0]).not.toContain("Next sentence")
+    expect(chunks[1]).toBe("Next sentence starts here.")
+    const initialsChunks = splitSpeechChunks("Authors J. R. Smith and Ms. Jones met St. Louis today. Next.")
+    expect(initialsChunks[0]).toContain("J. R. Smith")
+    expect(initialsChunks[0]).toContain("Ms. Jones")
+    expect(initialsChunks[0]).toContain("St. Louis today.")
+    expect(initialsChunks[0]).not.toContain("Next.")
+  })
+})
