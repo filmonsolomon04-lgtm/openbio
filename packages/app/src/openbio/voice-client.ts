@@ -85,6 +85,182 @@ function stripSpokenPreamble(text: string): string {
   return lines.slice(index).join("\n").trim()
 }
 
+const SPOKEN_DIGIT_WORDS = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+] as const
+
+function spellDigitSequence(raw: string): string {
+  return raw
+    .split("")
+    .map((char) => {
+      const digit = Number(char)
+      return Number.isInteger(digit) && digit >= 0 && digit <= 9 ? SPOKEN_DIGIT_WORDS[digit]! : char
+    })
+    .join(" ")
+}
+
+export function spellDigitsGrouped(raw: string): string {
+  const value = raw.trim()
+  if (!value) return ""
+  if (value.includes("-")) {
+    return value
+      .split("-")
+      .filter((segment) => segment.length > 0)
+      .map((segment) =>
+        /^\d+$/.test(segment) ? spellDigitSequence(segment) : segment,
+      )
+      .join(", ")
+  }
+  if (!/^\d+$/.test(value)) return value
+  if (value.length <= 5) return spellDigitSequence(value)
+  const groupCount = Math.ceil(value.length / 4)
+  const baseSize = Math.floor(value.length / groupCount)
+  const remainder = value.length % groupCount
+  const groups: string[] = []
+  let index = 0
+  for (let group = 0; group < groupCount; group++) {
+    const size = baseSize + (group < remainder ? 1 : 0)
+    groups.push(value.slice(index, index + size))
+    index += size
+  }
+  return groups.map((segment) => spellDigitSequence(segment)).join(", ")
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+const SPEECH_ACRONYMS: Record<string, string> = {
+  PIND: "P I N D",
+  ANDA: "A N D A",
+  NDA: "N D A",
+  BLA: "B L A",
+  IND: "I N D",
+  ODD: "O D D",
+  DMD: "D M D",
+  CMC: "C M C",
+  CSR: "C S R",
+  WRO: "W R O",
+  eCTD: "e C T D",
+  OPQ: "O P Q",
+  OCP: "O C P",
+  BIMO: "B I M O",
+  SAP: "S A P",
+  DGE: "D G E",
+  DN1: "D N one",
+  FDA: "F D A",
+  EMA: "E M A",
+  MD: "M D",
+  NCT: "N C T",
+  DMF: "D M F",
+  IDE: "I D E",
+  PMA: "P M A",
+  ID: "I D",
+}
+
+const SPEECH_ACRONYM_KEYS = Object.keys(SPEECH_ACRONYMS).sort((a, b) => b.length - a.length)
+
+function normalizeIdentifierCodes(input: string): string {
+  const pattern =
+    /\b(Reference ID|Ref ID|Pre-IND|EudraCT|Protocol|Study|ANDA|PIND|NDA|BLA|IND|ODD|DMF|IDE|PMA|NCT|EU CT)([\s#-]*)([0-9][0-9-]*[0-9]|[0-9]{4,})/gi
+  return input.replace(pattern, (match, prefix: string, separator: string, code: string) => {
+    const digitCount = code.replace(/[^0-9]/g, "").length
+    if (digitCount < 4) return match
+    return `${prefix}, ${spellDigitsGrouped(code)}`
+  })
+}
+
+export function normalizeBiotechSpeechText(text: string): string {
+  if (!text) return ""
+  let value = text.replace(/\r\n?/g, "\n").replace(/`/g, "")
+
+  // Regulatory pathways and citations.
+  value = value.replace(/505\s*\(\s*b\s*\)\s*\(\s*2\s*\)/gi, "five oh five b two")
+  value = value.replace(/351\s*\(\s*a\s*\)/gi, "three fifty-one a")
+  value = value.replace(/351\s*\(\s*k\s*\)/gi, "three fifty-one k")
+  value = value.replace(/\b21\s+CFR\b/gi, "21 C F R")
+
+  // Regulatory / study identifier prefixes: speak the following code digit-by-digit.
+  value = normalizeIdentifierCodes(value)
+
+  // Units first so their slashes never become "slash" or generic "and".
+  value = value.replace(/(?<![A-Za-z])mg\s*\/\s*mL(?![A-Za-z])/g, "milligrams per milliliter")
+  value = value.replace(/(?<![A-Za-z])mcg\s*\/\s*mL(?![A-Za-z])/g, "micrograms per milliliter")
+  value = value.replace(/(?<![A-Za-z])[µμu]g\s*\/\s*mL(?![A-Za-z])/g, "micrograms per milliliter")
+  value = value.replace(/(?<![A-Za-z])ng\s*\/\s*mL(?![A-Za-z])/g, "nanograms per milliliter")
+  value = value.replace(/(?<![A-Za-z])mg\s*\/\s*kg(?![A-Za-z])/g, "milligrams per kilogram")
+  value = value.replace(/(?<![A-Za-z])nmol\s*\/\s*L(?![A-Za-z])/g, "nanomoles per liter")
+  value = value.replace(/(?<![A-Za-z])IU\s*\/\s*mL(?![A-Za-z])/g, "international units per milliliter")
+
+  // Common regulatory slash pairs.
+  value = value.replace(/\bQA\s*\/\s*QC\b/gi, "Q A and Q C")
+  value = value.replace(/\bFDA\s*\/\s*EMA\b/gi, "F D A and E M A")
+  value = value.replace(/\bPK\s*\/\s*PD\b/gi, "P K P D")
+  value = value.replace(/\bNonclinical\s*\/\s*Pharm-Tox\b/gi, "Nonclinical and Pharm Tox")
+  value = value.replace(/\bClinical\s*\/\s*Medical\b/gi, "Clinical and Medical")
+  value = value.replace(/\bRed Team\s*\/\s*Mock FDA\b/gi, "Red Team and Mock F D A")
+  value = value.replace(/\bType B\s*\/\s*(?:Type\s+)?C\b/gi, "Type B or Type C")
+  value = value.replace(/\bpre-?approval\s*\/\s*post-?approval\b/gi, (match) =>
+    match.replace(/\s*\/\s*/g, " and "),
+  )
+  value = value.replace(/\band\s*\/\s*or\b/gi, (match) => match.replace(/\s*\/\s*/g, " "))
+  value = value.replace(/\byes\s*\/\s*no\b/gi, (match) => match.replace(/\s*\/\s*/g, " or "))
+
+  // Numeric fractions.
+  value = value.replace(/(\d)\s*\/\s*(\d)/g, "$1 of $2")
+
+  // Clean file paths before generic slash handling so folders/files never read punctuation literally.
+  value = value.replace(
+    /\b[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\.(?:pdf|md|markdown|json|txt|tex|csv|docx?|xlsx?)\b/gi,
+    (match) => match.replace(/[\/_.]+/g, " ").replace(/\s+/g, " ").trim(),
+  )
+
+  // Strip trailing slashes on folder names before generic word/slash handling.
+  value = value.replace(/([A-Za-z0-9._-])\/(?=\s*$|[.,;:!?)])/g, "$1")
+  value = value.replace(
+    /([A-Za-z0-9._-])\/(?=\s+(?:and|or|folder|directory|path|to|in|for|with)\b)/gi,
+    "$1",
+  )
+
+  // General word / word slashes become "and" (including chained pairs).
+  const wordSlashPattern = /([A-Za-z0-9][A-Za-z0-9.-]*)\s*\/\s*([A-Za-z0-9][A-Za-z0-9.-]*)/g
+  for (let pass = 0; pass < 5; pass++) {
+    const next = value.replace(wordSlashPattern, "$1 and $2")
+    if (next === value) break
+    value = next
+  }
+
+  // No slash, underscore, or backtick should ever reach the speech engine.
+  value = value.replace(/\//g, " ").replace(/_/g, " ")
+
+  // Acronyms (Pre-IND first, then longest whole-word uppercase acronyms).
+  value = value.replace(/\b(Pre|pre|PRE)-IND\b/g, (_match, prefix: string) => `${prefix} I N D`)
+  for (const key of SPEECH_ACRONYM_KEYS) {
+    value = value.replace(new RegExp(`\\b${escapeRegex(key)}\\b`, "g"), SPEECH_ACRONYMS[key]!)
+  }
+
+  // Tidy punctuation and spacing for natural TTS pauses.
+  value = value
+    .replace(/\(\s*\)/g, " ")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/([,;:])(?=\S)/g, "$1 ")
+    .replace(/,\s*,+/g, ",")
+    .replace(/\s+/g, " ")
+    .trim()
+  return value
+}
+
 export function cleanTextForSpeech(markdown: string): string {
   if (!markdown) return ""
   let text = stripOpenDocDirectives(markdown).replace(/\r\n?/g, "\n")
@@ -132,6 +308,9 @@ export function cleanTextForSpeech(markdown: string): string {
   // Strip decor/warning emojis and leading metadata boilerplate before flattening lines.
   text = text.replace(SPOKEN_EMOJI_RE, " ")
   text = stripSpokenPreamble(text)
+
+  // Speech-only biotech normalization; written message text is never modified.
+  text = normalizeBiotechSpeechText(text)
 
   // Collapse excess whitespace and spacing around punctuation into spoken prose.
   text = text.replace(/[ \t]+/g, " ")

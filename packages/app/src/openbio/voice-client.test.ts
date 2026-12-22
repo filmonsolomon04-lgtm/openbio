@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { cleanTextForSpeech, splitSpeechChunks } from "./voice-client"
+import { cleanTextForSpeech, normalizeBiotechSpeechText, spellDigitsGrouped, splitSpeechChunks } from "./voice-client"
 import {
   AUTO_SPEAK_BLOCKED_NOTICE,
   AUTO_SPEAK_STORAGE_KEY,
@@ -28,10 +28,11 @@ describe("voice speech preparation", () => {
     ].join("\n")
     const cleaned = cleanTextForSpeech(input)
 
-    expect(cleaned).toContain("PIND 172578")
-    expect(cleaned).toContain("505(b)(2)")
+    expect(cleaned).toContain("P I N D, one seven two, five seven eight")
+    expect(cleaned).not.toContain("172578")
+    expect(cleaned).toContain("five oh five b two")
     expect(cleaned).toContain("AUC")
-    expect(cleaned).toContain("FDA guidance")
+    expect(cleaned).toContain("F D A guidance")
     expect(cleaned).toContain("Final note with old wording.")
     expect(cleaned).not.toContain("https://")
     expect(cleaned).not.toContain("**")
@@ -40,6 +41,103 @@ describe("voice speech preparation", () => {
     expect(cleaned).not.toContain("const ignored")
     expect(cleaned).not.toContain("---")
     expect(cleaned).not.toMatch(/\s{2,}/)
+  })
+
+  test("normalizeBiotechSpeechText digit-spells regulatory and study identifiers", () => {
+    expect(normalizeBiotechSpeechText("PIND 172578")).toContain("P I N D, one seven two, five seven eight")
+    expect(normalizeBiotechSpeechText("PIND 172578")).not.toContain("172578")
+    expect(normalizeBiotechSpeechText("ANDA 085635")).toContain("A N D A, zero eight five, six three five")
+    expect(normalizeBiotechSpeechText("ODD 21-8559")).toContain("O D D, two one, eight five five nine")
+    expect(normalizeBiotechSpeechText("NDA 216318")).toContain("N D A, two one six, three one eight")
+    const ref = normalizeBiotechSpeechText("Ref ID 5437652")
+    expect(ref).toContain("five four three seven, six five two")
+    expect(ref).not.toContain("5437652")
+    const nct = normalizeBiotechSpeechText("NCT02571205")
+    expect(nct).toContain("N C T, zero two five seven, one two zero five")
+    expect(nct).not.toContain("02571205")
+    const eudract = normalizeBiotechSpeechText("EudraCT 2015-003195-68")
+    expect(eudract).toContain("two zero one five")
+    expect(eudract).toContain("zero zero three one nine five")
+    expect(eudract).not.toContain("2015-003195-68")
+    expect(spellDigitsGrouped("21-8559")).toBe("two one, eight five five nine")
+    expect(spellDigitsGrouped("085635")).toBe("zero eight five, six three five")
+    expect(spellDigitsGrouped("5437")).toBe("five four three seven")
+  })
+
+  test("keeps real years, counts, durations, and doses natural while expanding units", () => {
+    const output = normalizeBiotechSpeechText(
+      "In 2026, 15 patients received 100 mg/mL over 24 months with 250 mg and 4 weeks.",
+    )
+    expect(output).toContain("2026")
+    expect(output).toContain("15 patients")
+    expect(output).toContain("24 months")
+    expect(output).toContain("250 mg")
+    expect(output).toContain("4 weeks")
+    expect(output).toContain("100 milligrams per milliliter")
+    expect(output).not.toContain("mg/mL")
+  })
+
+  test("eliminates spoken slashes and backticks while expanding pathways, units, and acronyms", () => {
+    const output = normalizeBiotechSpeechText(
+      "QA / QC, FDA/EMA, PK/PD, Nonclinical / Pharm-Tox, Clinical / Medical, Red Team / Mock FDA, Type B / Type C, `drafts/`, 15/15, pre-approval/post-approval, and/or, yes/no, mg/kg, nmol/L, 505(b)(2), 351(a), 351(k), 21 CFR.",
+    )
+    expect(output).not.toContain("/")
+    expect(output).not.toContain("`")
+    expect(output).not.toContain("_")
+    expect(output).toContain("Q A and Q C")
+    expect(output).toContain("F D A and E M A")
+    expect(output).toContain("P K P D")
+    expect(output).toContain("Nonclinical and Pharm Tox")
+    expect(output).toContain("Clinical and Medical")
+    expect(output).toContain("Red Team and Mock F D A")
+    expect(output).toContain("Type B or Type C")
+    expect(output).toContain("drafts")
+    expect(output).not.toContain("drafts and")
+    expect(output).toContain("15 of 15")
+    expect(output).toContain("pre-approval and post-approval")
+    expect(output).toContain("and or")
+    expect(output).toContain("yes or no")
+    expect(output).toContain("milligrams per kilogram")
+    expect(output).toContain("nanomoles per liter")
+    expect(output).toContain("five oh five b two")
+    expect(output).toContain("three fifty-one a")
+    expect(output).toContain("three fifty-one k")
+    expect(output).toContain("21 C F R")
+
+    const acro = normalizeBiotechSpeechText(
+      "Pre-IND PIND IND NDA BLA ANDA ODD DMD CMC CSR WRO eCTD OPQ OCP BIMO SAP DGE DN1 FDA EMA and Jenny, MD.",
+    )
+    expect(acro).toContain("Pre I N D")
+    expect(acro).toContain("P I N D")
+    expect(acro).toContain("I N D")
+    expect(acro).toContain("N D A")
+    expect(acro).toContain("B L A")
+    expect(acro).toContain("A N D A")
+    expect(acro).toContain("O D D")
+    expect(acro).toContain("D M D")
+    expect(acro).toContain("C M C")
+    expect(acro).toContain("C S R")
+    expect(acro).toContain("W R O")
+    expect(acro).toContain("e C T D")
+    expect(acro).toContain("O P Q")
+    expect(acro).toContain("O C P")
+    expect(acro).toContain("B I M O")
+    expect(acro).toContain("S A P")
+    expect(acro).toContain("D G E")
+    expect(acro).toContain("D N one")
+    expect(acro).toContain("F D A")
+    expect(acro).toContain("E M A")
+    expect(acro).toContain("M D")
+  })
+
+  test("Elena's normal doc-open sentence normalizes cleanly with zero slashes or backticks", () => {
+    const sample =
+      "Here is the PIND meeting request — I've opened it in the viewer for you. Let me know what you'd like to review or if I should bring in Sophie (Regulatory Affairs) or Nadia (QA / QC)."
+    const output = normalizeBiotechSpeechText(sample)
+    expect(output).toContain("P I N D meeting request")
+    expect(output).toContain("Q A and Q C")
+    expect(output).not.toContain("/")
+    expect(output).not.toContain("`")
   })
 
   test("cleanTextForSpeech strips leading metadata boilerplate and warning/decor emojis", () => {
@@ -52,7 +150,7 @@ describe("voice speech preparation", () => {
       "⚠️ The clinical protocol requires a pre-IND meeting with FDA.",
     ].join("\n")
     const cleaned = cleanTextForSpeech(input)
-    expect(cleaned).toBe("The clinical protocol requires a pre-IND meeting with FDA.")
+    expect(cleaned).toBe("The clinical protocol requires a pre I N D meeting with F D A.")
     expect(cleaned).not.toContain("Workspace note")
     expect(cleaned).not.toContain("From Elena")
     expect(cleaned).not.toContain("nothing was edited")
