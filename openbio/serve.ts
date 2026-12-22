@@ -7,6 +7,13 @@ import {
   voiceWorker,
   type VoiceAgent,
 } from "./voice/worker-client";
+import {
+  DocServiceError,
+  listWorkspaceDocs,
+  readWorkspaceDoc,
+  readWorkspaceRaw,
+  writeWorkspaceDoc,
+} from "./doc/doc-service";
 
 const distDir = path.resolve(import.meta.dir, "../packages/app/dist");
 const pwFile = path.join(process.env.HOME || "", "Projects/openbio-workspace/.openbio-password");
@@ -63,6 +70,70 @@ function voiceErrorResponse(error: unknown): Response {
     return jsonResponse({ ok: false, error: message }, 400);
   }
   return jsonResponse({ ok: false, error: message }, 500);
+}
+
+function docErrorResponse(error: unknown): Response {
+  if (error instanceof DocServiceError) {
+    return jsonResponse({ ...error.details, error: error.code, message: error.message }, error.status);
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return jsonResponse({ error: "internal_error", message }, 500);
+}
+
+function docRawFilename(filePath: string): string {
+  const name = path.basename(filePath);
+  return name.replace(/["\\\r\n]/g, "_") || "document";
+}
+
+async function handleDocWrite(req: Request): Promise<Response> {
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return jsonResponse({ error: "invalid_json", message: "Invalid JSON body" }, 400);
+  }
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return jsonResponse({ error: "invalid_body", message: "JSON body must be an object" }, 400);
+  }
+  const body = rawBody as Record<string, unknown>;
+  if (typeof body.directory !== "string") {
+    return jsonResponse({ error: "invalid_request", message: "directory must be a string" }, 400);
+  }
+  if (typeof body.path !== "string") {
+    return jsonResponse({ error: "invalid_request", message: "path must be a string" }, 400);
+  }
+  if (typeof body.content !== "string") {
+    return jsonResponse({ error: "invalid_request", message: "content must be a string" }, 400);
+  }
+
+  let expectedMtimeMs: number | undefined;
+  if (body.expectedMtimeMs !== undefined) {
+    if (typeof body.expectedMtimeMs !== "number" || !Number.isFinite(body.expectedMtimeMs)) {
+      return jsonResponse(
+        { error: "invalid_request", message: "expectedMtimeMs must be a finite number" },
+        400,
+      );
+    }
+    expectedMtimeMs = body.expectedMtimeMs;
+  }
+
+  let force: boolean | undefined;
+  if (body.force !== undefined) {
+    if (typeof body.force !== "boolean") {
+      return jsonResponse({ error: "invalid_request", message: "force must be a boolean" }, 400);
+    }
+    force = body.force;
+  }
+
+  try {
+    const result = writeWorkspaceDoc(body.directory, body.path, body.content, {
+      expectedMtimeMs,
+      force,
+    });
+    return jsonResponse({ ok: true, ...result });
+  } catch (error) {
+    return docErrorResponse(error);
+  }
 }
 
 async function handleVoiceStatus(): Promise<Response> {
@@ -300,6 +371,100 @@ Bun.serve({
     }
 
     const url = new URL(req.url);
+
+    if (url.pathname.startsWith("/api/openbio/doc/")) {
+      const origin = req.headers.get("origin");
+      if (
+        origin &&
+        origin !== "http://127.0.0.1:4444" &&
+        origin !== "http://localhost:4444"
+      ) {
+        return jsonResponse({ error: "forbidden", message: "Forbidden" }, 403);
+      }
+      if (req.headers.get("x-openbio-doc") !== "1") {
+        return jsonResponse(
+          { error: "forbidden", message: "Missing or invalid X-OpenBio-Doc header" },
+          403,
+        );
+      }
+
+      if (url.pathname === "/api/openbio/doc/list") {
+        if (req.method !== "GET") {
+          return jsonResponse(
+            { error: "method_not_allowed", message: "Method not allowed" },
+            405,
+            { Allow: "GET" },
+          );
+        }
+        try {
+          const result = listWorkspaceDocs(url.searchParams.get("directory") || "");
+          return jsonResponse({ ok: true, ...result });
+        } catch (error) {
+          return docErrorResponse(error);
+        }
+      }
+
+      if (url.pathname === "/api/openbio/doc/read") {
+        if (req.method !== "GET") {
+          return jsonResponse(
+            { error: "method_not_allowed", message: "Method not allowed" },
+            405,
+            { Allow: "GET" },
+          );
+        }
+        try {
+          const result = readWorkspaceDoc(
+            url.searchParams.get("directory") || "",
+            url.searchParams.get("path") || "",
+          );
+          return jsonResponse({ ok: true, ...result });
+        } catch (error) {
+          return docErrorResponse(error);
+        }
+      }
+
+      if (url.pathname === "/api/openbio/doc/raw") {
+        if (req.method !== "GET") {
+          return jsonResponse(
+            { error: "method_not_allowed", message: "Method not allowed" },
+            405,
+            { Allow: "GET" },
+          );
+        }
+        try {
+          const result = readWorkspaceRaw(
+            url.searchParams.get("directory") || "",
+            url.searchParams.get("path") || "",
+          );
+          const bytes = new Uint8Array(fs.readFileSync(result.filePath));
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              "Content-Type": result.mimeType,
+              "Content-Length": String(bytes.byteLength),
+              "Content-Disposition": `inline; filename="${docRawFilename(result.path)}"`,
+              "X-Content-Type-Options": "nosniff",
+              "Cache-Control": "no-store",
+            },
+          });
+        } catch (error) {
+          return docErrorResponse(error);
+        }
+      }
+
+      if (url.pathname === "/api/openbio/doc/write") {
+        if (req.method !== "POST") {
+          return jsonResponse(
+            { error: "method_not_allowed", message: "Method not allowed" },
+            405,
+            { Allow: "POST" },
+          );
+        }
+        return handleDocWrite(req);
+      }
+
+      return jsonResponse({ error: "not_found", message: "Not found" }, 404);
+    }
 
     if (url.pathname.startsWith("/api/openbio/voice/")) {
       const origin = req.headers.get("origin");
