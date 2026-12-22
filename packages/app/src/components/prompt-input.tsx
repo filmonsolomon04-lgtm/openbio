@@ -81,6 +81,9 @@ import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { useOpenBioMode } from "@/openbio/pair"
+import { wrapMessageWithDocContext } from "@/openbio/doc-client"
+import { consumeAttachedDoc } from "@/openbio/doc-state"
+import { OpenBioDocAttachmentPill } from "@/openbio/doc-attachment"
 import { showToast } from "@/utils/toast"
 import { ImagePreview } from "@opencode-ai/ui/image-preview"
 import type { ReferenceInfo } from "@opencode-ai/sdk/v2/client"
@@ -1230,6 +1233,23 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       onAbort: props.onAbort,
       onSubmit: props.onSubmit,
       model: props.controls.model.selection,
+      prepare: ({ prompt: current, text, agent }) => {
+        const chat = openbio.mode() === "chat"
+        const shell = store.mode === "shell"
+        const trimmedStart = text.trimStart()
+        if (chat || shell || trimmedStart.startsWith("/") || text.trim().length === 0) {
+          return { prompt: current, text, agent }
+        }
+        const doc = consumeAttachedDoc()
+        if (!doc) return { prompt: current, text, agent }
+        const wrapped = wrapMessageWithDocContext(text, doc)
+        const nonText = current.filter((part) => part.type !== "text")
+        return {
+          prompt: [{ type: "text" as const, content: wrapped, start: 0, end: wrapped.length }, ...nonText],
+          text: wrapped,
+          agent,
+        }
+      },
     })
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -1463,6 +1483,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   return (
     <div class="relative size-full flex flex-col gap-0">
       {(promptReady(), null)}
+      <div class="openbio-composer-pills openbio-composer-pills-legacy">
+        <OpenBioDocAttachmentPill mode={() => openbio.mode()} />
+      </div>
       <PromptPopover
         popover={store.popover}
         setSlashPopoverRef={(el) => (slashPopoverRef = el)}

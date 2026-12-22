@@ -7,7 +7,95 @@ export type WorkspacePdfEntry = {
   kind: "pdf"
   size: number
   mtimeMs: number
+  archived?: boolean
   companionSourcePath?: string
+}
+
+const ARCHIVED_DIRECTORY_RE = /^(archive|archived|old|backup|backups|deprecated|superseded)$/i
+
+export function isArchivedDocPath(relPath: string): boolean {
+  const normalized = relPath.replace(/\\/g, "/")
+  const segments = normalized.split("/").filter((segment) => segment.length > 0)
+  if (segments.length === 0) return false
+  return segments.slice(0, -1).some((segment) => ARCHIVED_DIRECTORY_RE.test(segment))
+}
+
+export type AttachedPdfContext = {
+  pdfPath: string
+  name: string
+  companionSourcePath?: string
+  archived?: boolean
+  action: "plan" | "agent"
+}
+
+const OPENBIO_DOC_CONTEXT_PREFIX = "[[OPENBIO_DOC_CONTEXT:"
+const OPENBIO_DOC_CONTEXT_SEPARATOR = "--- OPENBIO USER MESSAGE ---"
+const OPENBIO_DOC_CONTEXT_HEADER_RE = /\[\[\s*OPENBIO_DOC_CONTEXT\s*:\s*([\s\S]*?)\s*\]\]/
+
+function docContextGuidance(doc: AttachedPdfContext): string {
+  if (doc.action === "plan") {
+    if (doc.companionSourcePath) {
+      return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Read the editable source file ${doc.companionSourcePath} instead of the binary PDF, and summarize concise recommended changes without editing files.`
+    }
+    return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Do not attempt to read the binary PDF directly; propose concise, actionable revisions and checks.`
+  }
+  if (doc.companionSourcePath) {
+    return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}. Read and edit the source file ${doc.companionSourcePath} instead of the binary PDF, then regenerate ${doc.pdfPath} after source edits. Never overwrite or edit the binary PDF directly.`
+  }
+  const draftPath = doc.pdfPath.replace(/\.pdf$/i, ".md")
+  return `OpenBio hidden document context: the user is referring to the PDF ${doc.pdfPath}, which has no editable source file. Do not overwrite the binary PDF directly; instead propose revisions or draft notes in a new file such as ${draftPath}.`
+}
+
+export function wrapMessageWithDocContext(userText: string, doc: AttachedPdfContext): string {
+  const compact = {
+    pdfPath: doc.pdfPath,
+    name: doc.name,
+    ...(doc.companionSourcePath ? { companionSourcePath: doc.companionSourcePath } : {}),
+    archived: doc.archived === true,
+    action: doc.action,
+  }
+  return [
+    `${OPENBIO_DOC_CONTEXT_PREFIX} ${JSON.stringify(compact)}]]`,
+    docContextGuidance(doc),
+    OPENBIO_DOC_CONTEXT_SEPARATOR,
+    userText,
+  ].join("\n")
+}
+
+export function parseDocContextMessage(
+  rawText: string,
+): { doc: AttachedPdfContext; userText: string } | null {
+  if (!rawText) return null
+  const header = rawText.match(OPENBIO_DOC_CONTEXT_HEADER_RE)
+  if (!header || header.index === undefined) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(header[1] ?? "")
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null
+  const record = parsed as Record<string, unknown>
+  if (typeof record.pdfPath !== "string" || !record.pdfPath.trim()) return null
+  if (typeof record.name !== "string" || !record.name.trim()) return null
+  const action = record.action === "plan" || record.action === "agent" ? record.action : undefined
+  if (!action) return null
+  const doc: AttachedPdfContext = {
+    pdfPath: record.pdfPath,
+    name: record.name,
+    action,
+    ...(typeof record.companionSourcePath === "string" && record.companionSourcePath
+      ? { companionSourcePath: record.companionSourcePath }
+      : {}),
+    ...(typeof record.archived === "boolean" ? { archived: record.archived } : {}),
+  }
+  const afterHeader = rawText.slice(header.index + header[0].length)
+  const separatorIndex = afterHeader.indexOf(OPENBIO_DOC_CONTEXT_SEPARATOR)
+  if (separatorIndex < 0) return null
+  let userText = afterHeader.slice(separatorIndex + OPENBIO_DOC_CONTEXT_SEPARATOR.length)
+  if (userText.startsWith("\r\n")) userText = userText.slice(2)
+  else if (userText.startsWith("\n")) userText = userText.slice(1)
+  return { doc, userText }
 }
 
 export type WorkspaceDocEntry = WorkspacePdfEntry
@@ -170,7 +258,23 @@ export function extractOpenDocDirectives(text: string): string[] {
 
 export function stripOpenDocDirectives(text: string): string {
   if (!text) return ""
-  const stripped = text.replace(OPEN_DOC_STRIP_RE, "")
+  const docContext = parseDocContextMessage(text)
+  if (docContext) return docContext.userText.trim()
+  let working = text
+  const header = working.match(OPENBIO_DOC_CONTEXT_HEADER_RE)
+  if (header && header.index !== undefined) {
+    const after = working.slice(header.index + header[0].length)
+    const separatorIndex = after.indexOf(OPENBIO_DOC_CONTEXT_SEPARATOR)
+    if (separatorIndex < 0) {
+      working = working.slice(0, header.index) + after
+    } else {
+      let user = after.slice(separatorIndex + OPENBIO_DOC_CONTEXT_SEPARATOR.length)
+      if (user.startsWith("\r\n")) user = user.slice(2)
+      else if (user.startsWith("\n")) user = user.slice(1)
+      working = working.slice(0, header.index) + user
+    }
+  }
+  const stripped = working.replace(OPEN_DOC_STRIP_RE, "")
   return stripped
     .replace(/[ \t]+\n/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
@@ -190,6 +294,16 @@ function stemOf(name: string) {
   return (dot > 0 ? name.slice(0, dot) : name).toLowerCase()
 }
 
+function entryIsArchived(entry: WorkspacePdfEntry) {
+  return entry.archived === true || isArchivedDocPath(entry.path)
+}
+
+function preferActive(entries: readonly WorkspacePdfEntry[]) {
+  if (entries.length <= 1) return [...entries]
+  const active = entries.filter((entry) => !entryIsArchived(entry))
+  return active.length > 0 ? active : [...entries]
+}
+
 export function resolveRequestedPdfPath(
   requestedPath: string,
   pdfFiles: readonly WorkspacePdfEntry[],
@@ -197,31 +311,40 @@ export function resolveRequestedPdfPath(
   const requested = normalizeOpenDocDirectivePath(requestedPath)
   if (!requested) return undefined
 
-  const exact = pdfFiles.find((entry) => entry.path === requested)
+  const requestedLower = requested.toLowerCase()
+  const exact =
+    pdfFiles.find((entry) => entry.path === requested) ??
+    pdfFiles.find((entry) => entry.path.toLowerCase() === requestedLower)
   if (exact) return exact.path
 
   const requestedParts = splitRelativePath(requested)
-  const requestedLower = requested.toLowerCase()
   if (!requestedLower.endsWith(".pdf")) {
     const requestedStem = stemOf(requestedParts.name)
     const candidatePath = `${requestedParts.folder ? `${requestedParts.folder}/` : ""}${requestedStem}.pdf`
-    const direct = pdfFiles.find((entry) => entry.path.toLowerCase() === candidatePath.toLowerCase())
+    const candidateLower = candidatePath.toLowerCase()
+    const direct =
+      pdfFiles.find((entry) => entry.path === candidatePath) ??
+      pdfFiles.find((entry) => entry.path.toLowerCase() === candidateLower)
     if (direct) return direct.path
-    const sameFolder = pdfFiles.filter((entry) => {
-      const parts = splitRelativePath(entry.path)
-      return (
-        parts.folder.toLowerCase() === requestedParts.folder.toLowerCase() &&
-        stemOf(parts.name) === requestedStem
-      )
-    })
+    const sameFolder = preferActive(
+      pdfFiles.filter((entry) => {
+        const parts = splitRelativePath(entry.path)
+        return (
+          parts.folder.toLowerCase() === requestedParts.folder.toLowerCase() &&
+          stemOf(parts.name) === requestedStem
+        )
+      }),
+    )
     if (sameFolder.length === 1) return sameFolder[0]!.path
-    const anyFolder = pdfFiles.filter((entry) => stemOf(splitRelativePath(entry.path).name) === requestedStem)
+    const anyFolder = preferActive(
+      pdfFiles.filter((entry) => stemOf(splitRelativePath(entry.path).name) === requestedStem),
+    )
     if (anyFolder.length === 1) return anyFolder[0]!.path
   }
 
   const requestedName = requestedParts.name.toLowerCase()
-  const byBasename = pdfFiles.filter(
-    (entry) => splitRelativePath(entry.path).name.toLowerCase() === requestedName,
+  const byBasename = preferActive(
+    pdfFiles.filter((entry) => splitRelativePath(entry.path).name.toLowerCase() === requestedName),
   )
   return byBasename.length === 1 ? byBasename[0]!.path : undefined
 }

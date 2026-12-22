@@ -2,14 +2,21 @@ import fuzzysort from "fuzzysort"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type ParentProps } from "solid-js"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import { useParams } from "@solidjs/router"
+import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import {
   createAutoOpenDocTracker,
   extractOpenDocDirectives,
-  formatPdfPromptBridge,
+  isArchivedDocPath,
+  type AttachedPdfContext,
   type WorkspacePdfEntry,
 } from "./doc-client"
-import { useDocWorkbench, useDocWorkbenchHeader, type DocWorkbenchController } from "./doc-state"
+import {
+  attachDocToComposer,
+  useDocWorkbench,
+  useDocWorkbenchHeader,
+  type DocWorkbenchController,
+} from "./doc-state"
 import { useOpenBioPair, type OpenBioPairController } from "./pair"
 import { requestPromptFocus } from "./virtual-team-state"
 
@@ -21,6 +28,19 @@ function parentFolder(relPath: string) {
 function displayName(relPath: string) {
   const index = relPath.lastIndexOf("/")
   return index < 0 ? relPath : relPath.slice(index + 1)
+}
+
+function entryArchived(entry: WorkspacePdfEntry) {
+  return entry.archived === true || isArchivedDocPath(entry.path)
+}
+
+function sortActiveFirst(entries: readonly WorkspacePdfEntry[]) {
+  return [...entries].sort((a, b) => {
+    const archivedA = entryArchived(a)
+    const archivedB = entryArchived(b)
+    if (archivedA !== archivedB) return archivedA ? 1 : -1
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0
+  })
 }
 
 export function OpenBioDocWorkspaceShell(props: ParentProps) {
@@ -146,6 +166,7 @@ export function OpenBioDocToggle() {
 
 export function DocWorkbench(props: { openbio: OpenBioPairController }) {
   const workbench = useDocWorkbench()
+  const language = useLanguage()
   const [pickerOpen, setPickerOpen] = createSignal(false)
   let rootRef: HTMLDivElement | undefined
   let pickerRef: HTMLElement | undefined
@@ -156,17 +177,27 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
   const activeEntry = createMemo<WorkspacePdfEntry | undefined>(() =>
     workbench.state.files.find((entry) => entry.path === activePath()),
   )
+  const activeArchived = () => {
+    const path = activePath()
+    if (!path) return false
+    const entry = activeEntry()
+    return entry ? entryArchived(entry) : isArchivedDocPath(path)
+  }
+  const pathArchived = (path: string) => {
+    const entry = workbench.state.files.find((item) => item.path === path)
+    return entry ? entryArchived(entry) : isArchivedDocPath(path)
+  }
 
   const filteredFiles = createMemo(() => {
     const files = workbench.state.files
     const query = workbench.state.searchQuery.trim()
-    if (!query) return files
-    return fuzzysort
-      .go(query, files, { keys: ["path", "name"], limit: 300 })
-      .map((result) => result.obj)
+    if (!query) return sortActiveFirst(files)
+    return sortActiveFirst(
+      fuzzysort.go(query, files, { keys: ["path", "name"], limit: 300 }).map((result) => result.obj),
+    )
   })
 
-  const quickFiles = createMemo(() => workbench.state.files.slice(0, 12))
+  const quickFiles = createMemo(() => sortActiveFirst(workbench.state.files).slice(0, 12))
 
   let resizeActive = false
   const startResize = (event: PointerEvent) => {
@@ -196,12 +227,16 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
   const bridgeToComposer = async (action: "plan" | "agent") => {
     const pdfPath = activePath()
     if (!pdfPath) return
-    const prompt = formatPdfPromptBridge({
-      action,
+    const entry = activeEntry()
+    const doc: AttachedPdfContext = {
       pdfPath,
-      companionSourcePath: activeEntry()?.companionSourcePath,
-    })
-    await props.openbio.select(action === "plan" ? "plan" : "agent", prompt, { autoSubmit: false })
+      name: entry?.name ?? displayName(pdfPath),
+      ...(entry?.companionSourcePath ? { companionSourcePath: entry.companionSourcePath } : {}),
+      archived: entry ? entryArchived(entry) : isArchivedDocPath(pdfPath),
+      action,
+    }
+    await props.openbio.select(action === "plan" ? "plan" : "agent")
+    attachDocToComposer(doc)
     window.setTimeout(() => requestPromptFocus(), 60)
   }
 
@@ -308,6 +343,14 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
                     }}
                   >
                     <span class="openbio-doc-tab-name">{displayName(path)}</span>
+                    <Show when={pathArchived(path)}>
+                      <span
+                        data-testid="openbio-doc-tab-archived-badge"
+                        class="openbio-doc-archived-badge"
+                      >
+                        {language.t("openbio.doc.archived")}
+                      </span>
+                    </Show>
                     <button
                       type="button"
                       data-testid="openbio-doc-tab-close"
@@ -367,6 +410,14 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
               >
                 Send Edit to Agent →
               </button>
+            </Show>
+            <Show when={activeArchived()}>
+              <span
+                data-testid="openbio-doc-active-archived-badge"
+                class="openbio-doc-archived-badge"
+              >
+                {language.t("openbio.doc.archived")}
+              </span>
             </Show>
             <span data-testid="openbio-doc-readonly-pill" class="openbio-doc-readonly-pill">
               Read-only PDF
@@ -458,6 +509,14 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
                       <span class="openbio-doc-item-name">{file.name}</span>
                       <span class="openbio-doc-item-folder">{parentFolder(file.path)}</span>
                     </span>
+                    <Show when={entryArchived(file)}>
+                      <span
+                        data-testid="openbio-doc-archived-badge"
+                        class="openbio-doc-archived-badge"
+                      >
+                        {language.t("openbio.doc.archived")}
+                      </span>
+                    </Show>
                   </button>
                 )}
               </For>

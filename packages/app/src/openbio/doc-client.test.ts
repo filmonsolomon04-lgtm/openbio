@@ -3,8 +3,12 @@ import {
   createAutoOpenDocTracker,
   extractOpenDocDirectives,
   formatPdfPromptBridge,
+  isArchivedDocPath,
+  parseDocContextMessage,
   resolveRequestedPdfPath,
   stripOpenDocDirectives,
+  wrapMessageWithDocContext,
+  type AttachedPdfContext,
   type WorkspacePdfEntry,
 } from "./doc-client"
 import {
@@ -15,7 +19,7 @@ import {
   type PdfTabState,
 } from "./doc-state"
 
-function pdf(path: string, companionSourcePath?: string): WorkspacePdfEntry {
+function pdf(path: string, companionSourcePath?: string, archived?: boolean): WorkspacePdfEntry {
   const name = path.split("/").at(-1) ?? path
   return {
     path,
@@ -24,6 +28,7 @@ function pdf(path: string, companionSourcePath?: string): WorkspacePdfEntry {
     kind: "pdf",
     size: 120,
     mtimeMs: 1000,
+    ...(archived === undefined ? {} : { archived }),
     ...(companionSourcePath ? { companionSourcePath } : {}),
   }
 }
@@ -67,6 +72,71 @@ describe("stripOpenDocDirectives", () => {
     expect(stripOpenDocDirectives("[[OPEN_DOC: only.pdf]]")).toBe("")
     expect(stripOpenDocDirectives("Feedback [[OPEN_DOC: a.pdf]] ready.")).toBe("Feedback ready.")
   })
+
+  test("strips hidden document context wrappers down to the user's natural message", () => {
+    const doc: AttachedPdfContext = {
+      pdfPath: "drafts/pind_meeting_request.pdf",
+      name: "pind_meeting_request.pdf",
+      companionSourcePath: "drafts/pind_meeting_request.md",
+      archived: false,
+      action: "plan",
+    }
+    const wrapped = wrapMessageWithDocContext("Tighten the clinical summary.", doc)
+    expect(stripOpenDocDirectives(wrapped)).toBe("Tighten the clinical summary.")
+    expect(stripOpenDocDirectives(wrapped)).not.toContain("OPENBIO_DOC_CONTEXT")
+  })
+})
+
+describe("isArchivedDocPath", () => {
+  test("flags archive directory segments case-insensitively", () => {
+    expect(isArchivedDocPath("archive/plan.pdf")).toBe(true)
+    expect(isArchivedDocPath("drafts/Archived/plan.pdf")).toBe(true)
+    expect(isArchivedDocPath("old/plan.pdf")).toBe(true)
+    expect(isArchivedDocPath("backup/plan.pdf")).toBe(true)
+    expect(isArchivedDocPath("backups/plan.pdf")).toBe(true)
+    expect(isArchivedDocPath("deprecated/plan.pdf")).toBe(true)
+    expect(isArchivedDocPath("superseded/plan.pdf")).toBe(true)
+    expect(isArchivedDocPath("drafts/plan.pdf")).toBe(false)
+    expect(isArchivedDocPath("drafts/archive.pdf")).toBe(false)
+  })
+})
+
+describe("wrapMessageWithDocContext and parseDocContextMessage", () => {
+  test("round-trips companion source context and keeps the user's exact message", () => {
+    const doc: AttachedPdfContext = {
+      pdfPath: "drafts/pind_meeting_request.pdf",
+      name: "pind_meeting_request.pdf",
+      companionSourcePath: "drafts/pind_meeting_request.md",
+      archived: false,
+      action: "agent",
+    }
+    const wrapped = wrapMessageWithDocContext("Please fix the dates.\nKeep the tone calm.", doc)
+    expect(wrapped.startsWith("[[OPENBIO_DOC_CONTEXT: ")).toBe(true)
+    expect(wrapped).toContain("drafts/pind_meeting_request.md")
+    expect(wrapped).toContain("regenerate drafts/pind_meeting_request.pdf")
+    expect(wrapped).toContain("Never overwrite")
+    const parsed = parseDocContextMessage(wrapped)
+    expect(parsed).not.toBeNull()
+    expect(parsed!.doc).toEqual(doc)
+    expect(parsed!.userText).toBe("Please fix the dates.\nKeep the tone calm.")
+  })
+
+  test("guides immutable PDFs without an editable source and ignores malformed wrappers", () => {
+    const doc: AttachedPdfContext = {
+      pdfPath: "downloads/published_label.pdf",
+      name: "published_label.pdf",
+      archived: true,
+      action: "plan",
+    }
+    const wrapped = wrapMessageWithDocContext("Review the label.", doc)
+    expect(wrapped).toContain("Do not attempt to read the binary PDF directly")
+    const parsed = parseDocContextMessage(wrapped)
+    expect(parsed?.doc).toEqual(doc)
+    expect(parsed?.doc.archived).toBe(true)
+    expect(parsed?.userText).toBe("Review the label.")
+    expect(parseDocContextMessage("plain message")).toBeNull()
+    expect(parseDocContextMessage("[[OPENBIO_DOC_CONTEXT: {bad}]]\n--- OPENBIO USER MESSAGE ---\nHi")).toBeNull()
+  })
 })
 
 describe("resolveRequestedPdfPath", () => {
@@ -90,6 +160,31 @@ describe("resolveRequestedPdfPath", () => {
     expect(resolveRequestedPdfPath("../outside.pdf", files)).toBeUndefined()
     expect(resolveRequestedPdfPath("https://evil.example/a.pdf", files)).toBeUndefined()
     expect(resolveRequestedPdfPath("missing.pdf", files)).toBeUndefined()
+  })
+
+  test("prefers active PDFs over archived copies unless an archived path is explicit", () => {
+    const mixed = [
+      pdf("archive/pind_briefing.pdf", "archive/pind_briefing.md", true),
+      pdf("drafts/pind_meeting_request.pdf", "drafts/pind_meeting_request.md"),
+      pdf("drafts/archive/pind_meeting_request.pdf", "drafts/archive/pind_meeting_request.md", true),
+      pdf("old/pind_briefing.pdf", "old/pind_briefing.md", true),
+    ]
+    expect(resolveRequestedPdfPath("pind_briefing.pdf", mixed)).toBeUndefined()
+    expect(resolveRequestedPdfPath("pind_briefing", mixed)).toBeUndefined()
+    const withActive = [
+      pdf("archive/pind_briefing.pdf", "archive/pind_briefing.md", true),
+      pdf("regulatory/pind_briefing.pdf", "regulatory/pind_briefing.md"),
+    ]
+    expect(resolveRequestedPdfPath("pind_briefing.pdf", withActive)).toBe("regulatory/pind_briefing.pdf")
+    expect(resolveRequestedPdfPath("pind_briefing", withActive)).toBe("regulatory/pind_briefing.pdf")
+    expect(resolveRequestedPdfPath("pind_briefing.md", withActive)).toBe("regulatory/pind_briefing.pdf")
+    expect(resolveRequestedPdfPath("archive/pind_briefing.pdf", withActive)).toBe("archive/pind_briefing.pdf")
+    expect(resolveRequestedPdfPath("drafts/archive/pind_meeting_request.pdf", mixed)).toBe(
+      "drafts/archive/pind_meeting_request.pdf",
+    )
+    expect(resolveRequestedPdfPath("pind_meeting_request.pdf", mixed)).toBe(
+      "drafts/pind_meeting_request.pdf",
+    )
   })
 })
 

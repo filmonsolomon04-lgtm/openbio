@@ -5605,3 +5605,131 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
     min-width: min(320px, 88vw);
   }
 }
+
+/* DOC3.2: clean PDF attachment pill, message chip, and archived badges. */
+.openbio-composer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.openbio-composer-pills:empty {
+  display: none;
+}
+
+.openbio-composer-pills-legacy:empty {
+  display: none;
+}
+
+.openbio-doc-attachment-pill {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  border: 1px solid rgba(27, 52, 64, 0.22);
+  border-radius: 9999px;
+  background: #f4f7f8;
+  padding: 4px 6px 4px 9px;
+  color: #1b3440;
+  font-family: var(--openbio-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.openbio-doc-attachment-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.openbio-doc-attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-doc-attachment-clear {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: #1b3440;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.openbio-doc-attachment-clear:hover,
+.openbio-doc-attachment-clear:focus-visible {
+  background: rgba(27, 52, 64, 0.12);
+  outline: none;
+}
+
+.openbio-doc-message-chip-row {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+  margin: 0 0 6px;
+}
+
+.openbio-doc-message-chip {
+  display: inline-flex;
+  max-width: min(82%, 64ch);
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(27, 52, 64, 0.22);
+  border-radius: 9999px;
+  background: #eef3f5;
+  padding: 4px 10px;
+  color: #1b3440;
+  font-family: var(--openbio-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.openbio-doc-message-chip-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.openbio-doc-message-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openbio-doc-archived-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  border: 1px solid rgba(138, 106, 31, 0.35);
+  border-radius: 9999px;
+  background: rgba(201, 167, 90, 0.16);
+  padding: 1px 6px;
+  color: #735619;
+  font-family: var(--openbio-sans);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.openbio-doc-tab[data-active] .openbio-doc-archived-badge {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}

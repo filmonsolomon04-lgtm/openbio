@@ -24,7 +24,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/doc1-check.XXXXXX")"
 RUN_NONCE="$(date +%s%N)"
 SCRATCH="$WS/.openbio-doc-check-$RUN_NONCE"
 OUTSIDE="$TMP/outside"
-mkdir -p "$SCRATCH/docs" "$OUTSIDE"
+mkdir -p "$SCRATCH/docs" "$SCRATCH/archive" "$OUTSIDE"
 SERVER_PID=""
 SERVER_STARTED=0
 
@@ -52,6 +52,9 @@ printf '# Paper source\n\nNonce %s\n' "$RUN_NONCE" > "$SCRATCH/docs/paper.md"
 printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%%%EOF\n' > "$SCRATCH/docs/briefing.pdf"
 printf '{"section":"CMC"}\n' > "$SCRATCH/docs/briefing.json"
 printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%%%EOF\n' > "$SCRATCH/docs/plain.pdf"
+printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%%%EOF\n' > "$SCRATCH/archive/legacy.pdf"
+printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%%%EOF\n' > "$SCRATCH/docs/archived_source_only.pdf"
+printf '# Archived source should not attach to active PDFs\n' > "$SCRATCH/archive/archived_source_only.md"
 printf '# Notes should not be listed\n' > "$SCRATCH/docs/notes.md"
 printf 'plain text fixture\n' > "$SCRATCH/docs/data.txt"
 printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n' > "$SCRATCH/docs/vector.svg"
@@ -173,20 +176,32 @@ else:
         if not isinstance(files, list):
             errors.append("list files missing")
         else:
-            paths = sorted(entry.get("path") for entry in files if isinstance(entry, dict))
-            expected = ["docs/briefing.pdf", "docs/paper.pdf", "docs/plain.pdf"]
-            if paths != expected:
+            paths = [entry.get("path") for entry in files if isinstance(entry, dict)]
+            archived_paths = [entry.get("path") for entry in files if isinstance(entry, dict) and entry.get("archived") is True]
+            expected_active = ["docs/archived_source_only.pdf", "docs/briefing.pdf", "docs/paper.pdf", "docs/plain.pdf"]
+            expected_archived = ["archive/legacy.pdf"]
+            if sorted(paths) != sorted(expected_active + expected_archived):
                 errors.append(f"PDF-only paths mismatch: {paths}")
+            if archived_paths != expected_archived:
+                errors.append(f"archived flags mismatch: {archived_paths}")
+            if paths[: len(expected_active)] != expected_active:
+                errors.append(f"active PDFs not listed before archived: {paths}")
             by_path = {entry.get("path"): entry for entry in files if isinstance(entry, dict)}
             for path, entry in by_path.items():
                 if entry.get("kind") != "pdf" or entry.get("ext") != ".pdf":
                     errors.append(f"{path} kind/ext not pdf")
+                if not isinstance(entry.get("archived"), bool):
+                    errors.append(f"{path} archived flag missing")
+                if entry.get("archived") != path.startswith("archive/"):
+                    errors.append(f"{path} archived flag inaccurate")
             if by_path.get("docs/paper.pdf", {}).get("companionSourcePath") != "docs/paper.md":
                 errors.append("paper.pdf companionSourcePath != docs/paper.md")
             if by_path.get("docs/briefing.pdf", {}).get("companionSourcePath") != "docs/briefing.json":
                 errors.append("briefing.pdf companionSourcePath != docs/briefing.json")
             if "companionSourcePath" in by_path.get("docs/plain.pdf", {}):
                 errors.append("plain.pdf should not have a companion source")
+            if "companionSourcePath" in by_path.get("docs/archived_source_only.pdf", {}):
+                errors.append("active PDF linked to archived companion source")
             for forbidden in ("docs/notes.md", "docs/data.txt", "docs/vector.svg", "docs/page.html", "docs/ignore.bin"):
                 if forbidden in by_path:
                     errors.append(f"non-PDF listed: {forbidden}")

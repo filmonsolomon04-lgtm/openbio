@@ -39,6 +39,7 @@ const AGENTS = [
 const PDF_PATH = "regulatory/pind_briefing.pdf"
 const SECOND_PDF_PATH = "regulatory/second_review.pdf"
 const DIRECTIVE_PDF_PATH = "drafts/pind_meeting_request.pdf"
+const ARCHIVED_PDF_PATH = "archive/old_briefing.pdf"
 const PDF_BYTES = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<<>>\n%%EOF\n")
 const UPDATED_PDF_BYTES = Buffer.from(
   "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Updated true >>\nendobj\ntrailer\n<<>>\n%%EOF\n",
@@ -154,9 +155,22 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
         kind: "pdf"
         content: Buffer
         mtimeMs: number
+        archived?: boolean
         companionSourcePath?: string
       }
     >([
+      [
+        ARCHIVED_PDF_PATH,
+        {
+          path: ARCHIVED_PDF_PATH,
+          name: "old_briefing.pdf",
+          ext: ".pdf",
+          kind: "pdf",
+          content: PDF_BYTES,
+          mtimeMs: 1100,
+          archived: true,
+        },
+      ],
       [
         PDF_PATH,
         {
@@ -345,6 +359,7 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
               kind: entry.kind,
               size: entry.content.byteLength,
               mtimeMs: entry.mtimeMs,
+              archived: entry.archived === true,
               ...(entry.companionSourcePath ? { companionSourcePath: entry.companionSourcePath } : {}),
             }))
             return json(route, { ok: true, directory: url.searchParams.get("directory"), files, truncated: false })
@@ -438,12 +453,42 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
         "placeholder",
         "Search project files...",
       )
+      const pickerPaths = await page
+        .getByTestId("openbio-doc-item")
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-doc-path")))
+      expect(pickerPaths).toEqual([
+        DIRECTIVE_PDF_PATH,
+        PDF_PATH,
+        SECOND_PDF_PATH,
+        ARCHIVED_PDF_PATH,
+      ])
+      const archivedPickerItem = page.locator(
+        `[data-testid="openbio-doc-item"][data-doc-path="${ARCHIVED_PDF_PATH}"]`,
+      )
+      await expect(archivedPickerItem.getByTestId("openbio-doc-archived-badge")).toBeVisible()
+      const activePickerItem = page.locator(`[data-testid="openbio-doc-item"][data-doc-path="${PDF_PATH}"]`)
+      await expect(activePickerItem.getByTestId("openbio-doc-archived-badge")).toHaveCount(0)
       await page.keyboard.press("Escape")
       await expect(page.getByTestId("openbio-doc-picker")).toHaveCount(0)
       await page.getByTestId("openbio-doc-browse-btn").click()
       await expect(page.getByTestId("openbio-doc-picker")).toBeVisible()
       await page.locator('[data-component="openbio-composer"]').click({ position: { x: 4, y: 4 } })
       await expect(page.getByTestId("openbio-doc-picker")).toHaveCount(0)
+
+      // Opening an archived copy shows Archived badges in the tab and action bar.
+      await openPdfFromPicker(page, ARCHIVED_PDF_PATH)
+      const archivedTab = page.locator(
+        `[data-testid="openbio-doc-tab"][data-path="${ARCHIVED_PDF_PATH}"]`,
+      )
+      await expect(archivedTab.getByTestId("openbio-doc-tab-archived-badge")).toBeVisible()
+      await expect(
+        page.locator(
+          '[data-testid="openbio-doc-action-bar"] [data-testid="openbio-doc-active-archived-badge"]',
+        ),
+      ).toBeVisible()
+      await archivedTab.getByTestId("openbio-doc-tab-close").click()
+      await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(0)
+      await expect(page.getByTestId("openbio-doc-active-archived-badge")).toHaveCount(0)
 
       await openPdfFromPicker(page, PDF_PATH)
       await expect(page.getByTestId("openbio-doc-pdf-frame")).toHaveAttribute("src", /^blob:/)
@@ -521,19 +566,27 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await expect(page.getByTestId("openbio-doc-tab")).toHaveCount(2)
       expect(directiveMessageID).toContain("msg_doc_auto_")
 
-      // Send Edit to Agent on a PDF with companion source prefills the source .md (never auto-submits).
+      // Suggest Edits in Plan attaches a clean pill and leaves the composer empty.
       await firstTab.click()
       await expect(firstTab).toHaveAttribute("data-active", "")
+      await page.getByTestId("openbio-doc-review-plan-btn").click()
+      const attachmentPill = page.getByTestId("openbio-doc-attachment-pill")
+      await expect(attachmentPill).toBeVisible()
+      await expect(attachmentPill).toContainText("pind_briefing.pdf")
+      await expect(attachmentPill).toHaveAttribute("title", PDF_PATH)
+      await expect.poll(async () => (await editor.innerText()).trim()).toBe("")
+      expect(prompts).toHaveLength(0)
+      await page.getByTestId("openbio-doc-attachment-clear").click()
+      await expect(attachmentPill).toHaveCount(0)
+
+      // Send Edit to Agent attaches the same clean pill without prefilling raw @drafts text.
       await page.getByTestId("openbio-doc-edit-agent-btn").click()
       await expect(page).toHaveURL(new RegExp(`${agentSessionPrefix}_1`))
       await expect(modeToggle.locator('[data-openbio-mode="agent"]')).toHaveAttribute("aria-pressed", "true")
       await expect(page.getByTestId("openbio-doc-toggle-btn")).toHaveCount(1)
-      await expect
-        .poll(async () => (await editor.innerText()).trim())
-        .toContain("@regulatory/pind_briefing.md")
-      const agentPrefill = (await editor.innerText()).trim()
-      expect(agentPrefill).toContain("recompile regulatory/pind_briefing.pdf")
-      expect(agentPrefill).not.toContain("@regulatory/pind_briefing.pdf")
+      await expect(attachmentPill).toBeVisible()
+      await expect(attachmentPill).toContainText("pind_briefing.pdf")
+      await expect.poll(async () => (await editor.innerText()).trim()).toBe("")
       expect(prompts).toHaveLength(0)
 
       // Chat mode keeps the PDF viewer read-only, hides Plan/Agent bridges, and injects nothing into Chat.
@@ -554,8 +607,34 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await expect(page.getByTestId("openbio-doc-review-plan-btn")).toHaveCount(0)
       await expect(page.getByTestId("openbio-doc-edit-agent-btn")).toHaveCount(0)
       await expect(page.getByTestId("openbio-doc-readonly-pill")).toHaveText("Read-only PDF")
+      await expect(attachmentPill).toHaveCount(0)
       await expect.poll(async () => (await editor.innerText()).trim()).toBe("")
       expect(prompts).toHaveLength(0)
+
+      // Sending a natural message with the attached pill wraps the hidden context, clears the pill,
+      // and renders a clean message chip above the user's exact words.
+      await modeToggle.locator('[data-openbio-mode="agent"]').click()
+      await expect(page).toHaveURL(new RegExp(`${agentSessionPrefix}_1`))
+      await expect(attachmentPill).toBeVisible()
+      await editor.click()
+      await page.keyboard.type("Please tighten the clinical summary.")
+      const naturalPrompt = page.waitForRequest(
+        (candidate) =>
+          candidate.method() === "POST" && /\/session\/[^/]+\/prompt_async$/.test(new URL(candidate.url()).pathname),
+      )
+      await page.locator('[data-component="openbio-composer"] [data-action="prompt-submit"]').click()
+      await naturalPrompt
+      await expect.poll(() => prompts.length).toBe(1)
+      const sentBody = JSON.stringify(prompts[0]!.body)
+      expect(sentBody).toContain("OPENBIO_DOC_CONTEXT")
+      expect(sentBody).toContain("regulatory/pind_briefing.md")
+      expect(sentBody).toContain("Please tighten the clinical summary.")
+      await expect(attachmentPill).toHaveCount(0)
+      const messageChip = page.getByTestId("openbio-doc-message-chip")
+      await expect(messageChip).toBeVisible()
+      await expect(messageChip).toContainText("pind_briefing.pdf")
+      await expect(page.getByText("Please tighten the clinical summary.")).toBeVisible()
+      await expect(page.locator("body")).not.toContainText("OPENBIO_DOC_CONTEXT")
       expect(forbiddenReadWrite).toEqual([])
       expect(docRequests.every((request) => request.header === "1")).toBe(true)
       expect(externalRequests).toEqual([])

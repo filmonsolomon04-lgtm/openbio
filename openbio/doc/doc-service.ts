@@ -11,6 +11,7 @@ export type DocFileEntry = {
   kind: "pdf";
   size: number;
   mtimeMs: number;
+  archived: boolean;
   companionSourcePath?: string;
 };
 
@@ -66,6 +67,14 @@ const MAX_LIST_ENTRIES = 2000;
 const READ_ONLY_MESSAGE = "Document viewer is strictly read-only; edits must be executed by Agent.";
 
 const COMPANION_EXTENSIONS = [".md", ".markdown", ".json", ".tex", ".txt"] as const;
+const ARCHIVED_DIRECTORY_RE = /^(archive|archived|old|backup|backups|deprecated|superseded)$/i;
+
+export function isArchivedDocPath(relPath: string): boolean {
+  const normalized = relPath.split("\\").join("/");
+  const segments = normalized.split("/").filter((segment) => segment.length > 0);
+  if (segments.length === 0) return false;
+  return segments.slice(0, -1).some((segment) => ARCHIVED_DIRECTORY_RE.test(segment));
+}
 
 const SKIP_DIRECTORIES = new Set([
   ".git",
@@ -278,8 +287,10 @@ function companionExtensionRank(name: string) {
   return index < 0 ? Number.MAX_SAFE_INTEGER : index;
 }
 
+// Active PDFs must never inherit an editable source from archived folders.
 function companionForPdf(relPath: string, companions: readonly CompanionFile[]): string | undefined {
   const target = splitPdfPath(relPath);
+  const active = !isArchivedDocPath(relPath);
   const matches = companions.filter((entry) => entry.stem === target.stem);
   if (matches.length === 0) return undefined;
 
@@ -289,7 +300,9 @@ function companionForPdf(relPath: string, companions: readonly CompanionFile[]):
   if (sameFolder.length > 0) return sameFolder[0]!.path;
 
   const ranked = [...matches].sort((a, b) => a.rank - b.rank || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return ranked.length === 1 ? ranked[0]!.path : undefined;
+  if (ranked.length !== 1) return undefined;
+  if (active && isArchivedDocPath(ranked[0]!.path)) return undefined;
+  return ranked[0]!.path;
 }
 
 export function listWorkspaceDocs(workspaceRoot: string): DocListResult {
@@ -371,7 +384,12 @@ export function listWorkspaceDocs(workspaceRoot: string): DocListResult {
   };
 
   walk(root);
-  pdfFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  pdfFiles.sort((a, b) => {
+    const archivedA = isArchivedDocPath(a.path);
+    const archivedB = isArchivedDocPath(b.path);
+    if (archivedA !== archivedB) return archivedA ? 1 : -1;
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
 
   const files: DocFileEntry[] = pdfFiles.map((entry) => {
     const companionSourcePath = companionForPdf(entry.path, companions);
@@ -382,6 +400,7 @@ export function listWorkspaceDocs(workspaceRoot: string): DocListResult {
       kind: "pdf",
       size: entry.size,
       mtimeMs: entry.mtimeMs,
+      archived: isArchivedDocPath(entry.path),
       ...(companionSourcePath ? { companionSourcePath } : {}),
     };
   });

@@ -278,6 +278,7 @@ export const dict = {
   "openbio.prompt.chat": "Chat with the AI, no files touched",
   "openbio.message.chatTag": "chat",
   "openbio.message.planTag": "plan · read-only",
+  "openbio.doc.archived": "Archived",
   "openbio.model.badge": "OpenBio",
   "openbio.handoff.sendToAgent": "Send to Agent →",
   "openbio.handoff.reviewInPlan": "Review in Plan →",

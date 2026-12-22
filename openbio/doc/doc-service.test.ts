@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   DocServiceError,
+  isArchivedDocPath,
   listWorkspaceDocs,
   readWorkspaceDoc,
   readWorkspaceRaw,
@@ -66,6 +67,10 @@ describe("listWorkspaceDocs", () => {
     fs.writeFileSync(path.join(workspace, "archive", "remote_stem.pdf"), "%PDF-1.4\n");
     fs.writeFileSync(path.join(workspace, "archive", "ambiguous.md"), "# A\n");
     fs.writeFileSync(path.join(workspace, "docs", "ambiguous.pdf"), "%PDF-1.4\n");
+    fs.mkdirSync(path.join(workspace, "old"));
+    fs.writeFileSync(path.join(workspace, "old", "legacy.pdf"), "%PDF-1.4\n");
+    fs.writeFileSync(path.join(workspace, "old", "active_only.md"), "# Archived source\n");
+    fs.writeFileSync(path.join(workspace, "docs", "active_only.pdf"), "%PDF-1.4\n");
     fs.mkdirSync(path.join(workspace, "folder2"));
     fs.writeFileSync(path.join(workspace, "folder2", "ambiguous.md"), "# B\n");
     fs.writeFileSync(path.join(workspace, ".git", "config"), "secret");
@@ -76,17 +81,30 @@ describe("listWorkspaceDocs", () => {
     expect(result.directory).toBe(fs.realpathSync(workspace));
     expect(result.truncated).toBe(false);
     expect(result.files.map((file) => file.path)).toEqual([
-      "archive/remote_stem.pdf",
+      "docs/active_only.pdf",
       "docs/ambiguous.pdf",
       "docs/briefing.pdf",
       "docs/standalone.pdf",
+      "archive/remote_stem.pdf",
+      "old/legacy.pdf",
     ]);
     for (const file of result.files) {
       expect(file.kind).toBe("pdf");
       expect(file.ext).toBe(".pdf");
       expect(typeof file.size).toBe("number");
       expect(typeof file.mtimeMs).toBe("number");
+      expect(typeof file.archived).toBe("boolean");
     }
+    expect(result.files.filter((file) => file.archived).map((file) => file.path)).toEqual([
+      "archive/remote_stem.pdf",
+      "old/legacy.pdf",
+    ]);
+    expect(result.files.filter((file) => !file.archived).map((file) => file.path)).toEqual([
+      "docs/active_only.pdf",
+      "docs/ambiguous.pdf",
+      "docs/briefing.pdf",
+      "docs/standalone.pdf",
+    ]);
     expect(result.files.find((file) => file.path === "docs/briefing.pdf")?.companionSourcePath).toBe(
       "docs/briefing.md",
     );
@@ -95,6 +113,19 @@ describe("listWorkspaceDocs", () => {
     );
     expect(result.files.find((file) => file.path === "docs/standalone.pdf")?.companionSourcePath).toBeUndefined();
     expect(result.files.find((file) => file.path === "docs/ambiguous.pdf")?.companionSourcePath).toBeUndefined();
+    expect(result.files.find((file) => file.path === "docs/active_only.pdf")?.companionSourcePath).toBeUndefined();
+    expect(result.files.find((file) => file.path === "old/legacy.pdf")?.companionSourcePath).toBeUndefined();
+  });
+
+  test("classifies archive folder segments case-insensitively without flagging file names", () => {
+    expect(isArchivedDocPath("archive/old.pdf")).toBe(true);
+    expect(isArchivedDocPath("Drafts/Archived/plan.pdf")).toBe(true);
+    expect(isArchivedDocPath("old/deep/plan.pdf")).toBe(true);
+    expect(isArchivedDocPath("backup/plan.pdf")).toBe(true);
+    expect(isArchivedDocPath("deprecated/plan.pdf")).toBe(true);
+    expect(isArchivedDocPath("superseded/plan.pdf")).toBe(true);
+    expect(isArchivedDocPath("drafts/archive.pdf")).toBe(false);
+    expect(isArchivedDocPath("drafts/final/plan.pdf")).toBe(false);
   });
 });
 

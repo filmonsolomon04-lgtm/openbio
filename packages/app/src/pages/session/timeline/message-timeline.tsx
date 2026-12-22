@@ -81,7 +81,8 @@ import {
 } from "@/openbio/meeting-minutes"
 import { MeetingRecordingUserBubble } from "@/openbio/meeting-recording-bubble"
 import { parseHuddlePromptMessage } from "@/openbio/huddle-orchestrator"
-import { stripOpenDocDirectives } from "@/openbio/doc-client"
+import { parseDocContextMessage, stripOpenDocDirectives } from "@/openbio/doc-client"
+import { OpenBioDocMessageChip } from "@/openbio/doc-attachment"
 import { autoSpeak, autoSpeakAgentIdFor, createAutoSpeakTracker, speakMessage } from "@/openbio/voice-state"
 import { VoiceListenButton } from "@/openbio/voice-listen-button"
 import {
@@ -1462,12 +1463,26 @@ export function MessageTimeline(props: {
           if (!parsed) return
           return { ...parsed, textPartID: textPart.id }
         })
+        const parsedDocContext = createMemo(() => {
+          const textPart = rawParts().find((part) => part.type === "text" && !part.synthetic)
+          if (!textPart || textPart.type !== "text") return
+          const source = parsedConsult()?.body ?? textPart.text
+          const parsed = parseDocContextMessage(source)
+          if (!parsed) return
+          return { ...parsed, textPartID: textPart.id }
+        })
         const displayParts = createMemo(() => {
           const parsed = parsedConsult()
-          if (!parsed) return rawParts()
-          return rawParts().map((part) =>
-            part.type === "text" && part.id === parsed.textPartID ? { ...part, text: parsed.body } : part,
-          )
+          const doc = parsedDocContext()
+          if (!parsed && !doc) return rawParts()
+          return rawParts().map((part) => {
+            if (part.type !== "text" || part.synthetic) return part
+            if (parsed && part.id === parsed.textPartID) {
+              return { ...part, text: doc ? doc.userText : parsed.body }
+            }
+            if (doc && part.id === doc.textPartID) return { ...part, text: doc.userText }
+            return part
+          })
         })
         const message = createMemo(() => {
           const m = messageByID().get(userMessageRow().userMessageID)
@@ -1485,6 +1500,13 @@ export function MessageTimeline(props: {
                   <div data-slot="session-turn-message-content" aria-live="off">
                     <Show when={parsedConsult()}>
                       {(parsed) => <VirtualTeamConsultRecipientBadge consult={parsed().consult} />}
+                    </Show>
+                    <Show when={!parsedHuddle() && !parsedMeeting() && parsedDocContext()}>
+                      {(parsed) => (
+                        <div class="openbio-doc-message-chip-row">
+                          <OpenBioDocMessageChip doc={parsed().doc} />
+                        </div>
+                      )}
                     </Show>
                     <Show
                       when={parsedHuddle()}

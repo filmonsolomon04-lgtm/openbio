@@ -1,10 +1,11 @@
-import { createEffect } from "solid-js"
+import { createEffect, createSignal } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
 import {
   fetchWorkspacePdfBlob,
   listWorkspacePdfs,
   resolveRequestedPdfPath,
+  type AttachedPdfContext,
   type WorkspacePdfEntry,
 } from "./doc-client"
 
@@ -65,6 +66,25 @@ let updatedNoticeTimer: ReturnType<typeof setTimeout> | undefined
 
 const [persistedState, setPersistedState] = createStore<PdfTabState>({ ...DEFAULT_PERSISTED })
 const [state, setState] = createStore<DocRuntimeState>({ ...DEFAULT_RUNTIME })
+const [attachedDocState, setAttachedDocState] = createSignal<AttachedPdfContext | null>(null)
+
+export function attachedDoc() {
+  return attachedDocState()
+}
+
+export function attachDocToComposer(doc: AttachedPdfContext) {
+  setAttachedDocState({ ...doc })
+}
+
+export function clearAttachedDoc() {
+  setAttachedDocState(null)
+}
+
+export function consumeAttachedDoc() {
+  const current = attachedDocState()
+  if (current) setAttachedDocState(null)
+  return current
+}
 
 function clampWidth(value: number) {
   if (!Number.isFinite(value)) return DOC_DEFAULT_SPLIT_WIDTH_PCT
@@ -192,6 +212,7 @@ function resetRuntime() {
 function activateDirectory(directory: string) {
   if (!directory || directory === activeDirectory) return
   activeDirectory = directory
+  setAttachedDocState(null)
   resetRuntime()
   setPersistedState({ ...loadPersisted(directory) })
 }

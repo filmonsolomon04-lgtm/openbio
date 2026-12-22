@@ -27,6 +27,9 @@ import { useSync } from "@/context/sync"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { useOpenBioPair, type OpenBioPairController } from "@/openbio/pair"
 import { applyPromptPrefill, promptPrefillRevision } from "@/openbio/handoff"
+import { wrapMessageWithDocContext } from "@/openbio/doc-client"
+import { consumeAttachedDoc } from "@/openbio/doc-state"
+import { OpenBioDocAttachmentPill } from "@/openbio/doc-attachment"
 import { buildConsultRoutingPreamble, consultRoutingAgent } from "@/openbio/virtual-team"
 import {
   clearConsult,
@@ -92,7 +95,10 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
   return (
     <div class="flex flex-col gap-3" data-component="openbio-composer" data-openbio-mode={mode()}>
       <OpenBioModeToggle controller={props.controller.openbio} />
-      <OpenBioConsultChip controller={props.controller.openbio} />
+      <div class="openbio-composer-pills">
+        <OpenBioConsultChip controller={props.controller.openbio} />
+        <OpenBioDocAttachmentPill mode={mode} />
+      </div>
       <PromptInputV2
         controller={props.controller}
         borderUnderlay={props.borderUnderlay}
@@ -277,20 +283,41 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
     onSubmit: props.onSubmit,
     model: props.controls.model.selection,
     prepare: ({ prompt: current, text, agent }) => {
-      if (text.trimStart().startsWith(MEETING_RECORDING_MARKER)) {
-        return { prompt: current, text, agent: "director" }
+      const shell = mode() === "shell"
+      const chat = openbio.mode() === "chat"
+      const trimmedStart = text.trimStart()
+      const command = trimmedStart.startsWith("/")
+      const meeting = trimmedStart.startsWith(MEETING_RECORDING_MARKER)
+      let nextPrompt = current
+      let nextText = text
+
+      if (!chat && !shell && !command && !meeting && text.trim().length > 0) {
+        const doc = consumeAttachedDoc()
+        if (doc) {
+          const wrapped = wrapMessageWithDocContext(text, doc)
+          const nonText = current.filter((part) => part.type !== "text")
+          nextPrompt = [
+            { type: "text" as const, content: wrapped, start: 0, end: wrapped.length },
+            ...nonText,
+          ]
+          nextText = wrapped
+        }
       }
-      if (openbio.mode() !== "plan" || mode() === "shell") return { prompt: current, text, agent }
-      if (text.trimStart().startsWith("/")) return { prompt: current, text, agent }
+
+      if (meeting) {
+        return { prompt: nextPrompt, text: nextText, agent: "director" }
+      }
+      if (openbio.mode() !== "plan" || shell) return { prompt: nextPrompt, text: nextText, agent }
+      if (command) return { prompt: nextPrompt, text: nextText, agent }
       const consult = readConsult(openbio.projectID())
-      if (!consult) return { prompt: current, text, agent }
+      if (!consult) return { prompt: nextPrompt, text: nextText, agent }
       const prefix = `${buildConsultRoutingPreamble(consult)}\n\n`
       return {
         prompt: [
           { type: "text" as const, content: prefix, start: 0, end: prefix.length },
-          ...current,
+          ...nextPrompt,
         ],
-        text: `${prefix}${text}`,
+        text: `${prefix}${nextText}`,
         agent: consultRoutingAgent(consult) ?? "director",
       }
     },
