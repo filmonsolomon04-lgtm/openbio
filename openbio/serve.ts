@@ -8,6 +8,11 @@ import {
   type VoiceAgent,
 } from "./voice/worker-client";
 import { DocServiceError, listWorkspaceDocs, readWorkspaceRaw } from "./doc/doc-service";
+import {
+  listAuditEntries,
+  recordAuditEntry,
+  type AuditChangeInput,
+} from "./audit/audit-service";
 
 const distDir = path.resolve(import.meta.dir, "../packages/app/dist");
 const pwFile = path.join(process.env.HOME || "", "Projects/openbio-workspace/.openbio-password");
@@ -83,6 +88,15 @@ const DOC_READ_ONLY_MESSAGE = "Document viewer is strictly read-only; edits must
 
 function docReadOnlyResponse(): Response {
   return jsonResponse({ error: "read_only", message: DOC_READ_ONLY_MESSAGE }, 405);
+}
+
+const AUDIT_APPEND_ONLY_MESSAGE =
+  "Audit trail is strictly append-only and cannot be modified or deleted.";
+
+function auditAppendOnlyResponse(): Response {
+  return jsonResponse({ error: "append_only", message: AUDIT_APPEND_ONLY_MESSAGE }, 405, {
+    Allow: "GET, POST",
+  });
 }
 
 async function handleVoiceStatus(): Promise<Response> {
@@ -320,6 +334,96 @@ Bun.serve({
     }
 
     const url = new URL(req.url);
+
+    if (url.pathname.startsWith("/api/openbio/audit/")) {
+      const origin = req.headers.get("origin");
+      if (
+        origin &&
+        origin !== "http://127.0.0.1:4444" &&
+        origin !== "http://localhost:4444"
+      ) {
+        return jsonResponse({ error: "forbidden", message: "Forbidden" }, 403);
+      }
+      if (req.method === "DELETE" || req.method === "PUT" || req.method === "PATCH") {
+        return auditAppendOnlyResponse();
+      }
+      if (req.headers.get("x-openbio-audit") !== "1") {
+        return jsonResponse(
+          { error: "forbidden", message: "Missing or invalid X-OpenBio-Audit header" },
+          403,
+        );
+      }
+
+      if (url.pathname === "/api/openbio/audit/list") {
+        if (req.method !== "GET") {
+          return jsonResponse(
+            { error: "method_not_allowed", message: "Method not allowed" },
+            405,
+            { Allow: "GET" },
+          );
+        }
+        try {
+          const result = listAuditEntries(url.searchParams.get("directory") || "");
+          return jsonResponse({
+            directory: result.directory,
+            entries: result.entries,
+            integrity: result.integrity,
+          });
+        } catch (error) {
+          return docErrorResponse(error);
+        }
+      }
+
+      if (url.pathname === "/api/openbio/audit/record") {
+        if (req.method !== "POST") {
+          return jsonResponse(
+            { error: "method_not_allowed", message: "Method not allowed" },
+            405,
+            { Allow: "POST" },
+          );
+        }
+        let rawBody: unknown;
+        try {
+          rawBody = await req.json();
+        } catch {
+          return jsonResponse({ error: "invalid_json", message: "Invalid JSON body" }, 400);
+        }
+        if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+          return jsonResponse(
+            { error: "invalid_audit_input", message: "Audit record body must be an object" },
+            400,
+          );
+        }
+        const body = rawBody as Record<string, unknown>;
+        const directory =
+          typeof body.directory === "string"
+            ? body.directory
+            : typeof body.projectDirectory === "string"
+              ? body.projectDirectory
+              : url.searchParams.get("directory") || "";
+        try {
+          const result = recordAuditEntry({
+            directory,
+            sessionId: typeof body.sessionId === "string" ? body.sessionId : "",
+            messageId: typeof body.messageId === "string" ? body.messageId : "",
+            approvedBy: typeof body.approvedBy === "string" ? body.approvedBy : undefined,
+            executedBy: typeof body.executedBy === "string" ? body.executedBy : undefined,
+            reviewedBy: Array.isArray(body.reviewedBy)
+              ? body.reviewedBy.filter((item): item is string => typeof item === "string")
+              : undefined,
+            reasonForChange: typeof body.reasonForChange === "string" ? body.reasonForChange : "",
+            changes: body.changes as AuditChangeInput[] | undefined,
+            turnStartedAtMs:
+              typeof body.turnStartedAtMs === "number" ? body.turnStartedAtMs : undefined,
+          });
+          return jsonResponse(result);
+        } catch (error) {
+          return docErrorResponse(error);
+        }
+      }
+
+      return jsonResponse({ error: "not_found", message: "Not found" }, 404);
+    }
 
     if (url.pathname.startsWith("/api/openbio/doc/")) {
       const origin = req.headers.get("origin");

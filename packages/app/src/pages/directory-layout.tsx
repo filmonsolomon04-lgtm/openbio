@@ -15,6 +15,7 @@ import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { TeamHuddleView } from "@/openbio/team-huddle-view"
 import { OpenBioDocWorkspaceShell } from "@/openbio/doc-workbench"
+import { OpenBioAuditPanel } from "@/openbio/audit-panel"
 
 export function DirectoryDataProvider(
   props: ParentProps<{
@@ -79,6 +80,7 @@ export function DirectoryDataProvider(
               <OpenBioDocWorkspaceShell>{props.children}</OpenBioDocWorkspaceShell>
             </Show>
             <TeamHuddleView />
+            <OpenBioAuditPanel />
           </LocalProvider>
         </DataProvider>
       )}
