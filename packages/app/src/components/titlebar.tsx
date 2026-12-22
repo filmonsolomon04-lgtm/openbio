@@ -30,6 +30,7 @@ import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
 import { applyPath, backPath, forwardPath } from "./titlebar-history"
 import { OpenBioTeamDrawer, OpenBioTeamToggle } from "@/openbio/virtual-team-drawer"
+import { OpenBioDocToggle } from "@/openbio/doc-workbench"
 import { TitlebarTabStrip } from "@/components/titlebar-tab-strip"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
@@ -426,6 +427,7 @@ export function Titlebar(props: {
                 </TooltipV2>
                 <div class="flex-1" />
                 <OpenBioTeamToggle />
+                <OpenBioDocToggle />
                 <TitlebarV2Right state={v2RightState()} />
               </div>
             )
@@ -577,6 +579,7 @@ export function Titlebar(props: {
               data-tauri-drag-region
             >
               <OpenBioTeamToggle />
+              <OpenBioDocToggle />
               <div id="opencode-titlebar-right" class="flex items-center gap-1 shrink-0 justify-end" />
               <Show when={windows()}>
                 <div class="shrink-0" style={{ width: windowsControlsWidth() }} />

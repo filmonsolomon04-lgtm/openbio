@@ -1,9 +1,7 @@
 import fuzzysort from "fuzzysort"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type ParentProps } from "solid-js"
-import { Portal } from "solid-js/web"
-import { useParams } from "@solidjs/router"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
-import { useTitlebarRightMount } from "@/components/titlebar"
+import { useParams } from "@solidjs/router"
 import { useSync } from "@/context/sync"
 import {
   createAutoOpenDocTracker,
@@ -11,13 +9,13 @@ import {
   formatPdfPromptBridge,
   type WorkspacePdfEntry,
 } from "./doc-client"
-import { useDocWorkbench, type DocWorkbenchController } from "./doc-state"
+import { useDocWorkbench, useDocWorkbenchHeader, type DocWorkbenchController } from "./doc-state"
 import { useOpenBioPair, type OpenBioPairController } from "./pair"
 import { requestPromptFocus } from "./virtual-team-state"
 
 function parentFolder(relPath: string) {
   const index = relPath.lastIndexOf("/")
-  return index < 0 ? "workspace root" : relPath.slice(0, index)
+  return relPath.slice(0, index)
 }
 
 function displayName(relPath: string) {
@@ -37,7 +35,6 @@ export function OpenBioDocWorkspaceShell(props: ParentProps) {
     >
       <div class="openbio-workspace-split-main">{props.children}</div>
       <OpenBioDocAutoOpenWatcher mode={openbio.mode} workbench={workbench} />
-      <OpenBioDocToggle />
       <Show when={workbench.isOpen()}>
         <DocWorkbench openbio={openbio} />
       </Show>
@@ -86,6 +83,7 @@ export function OpenBioDocAutoOpenWatcher(props: {
         continue
       }
       const raw = rawAssistantText(sync().data.part[message.id] ?? [])
+      if (!raw.trim()) continue
       const directives = extractOpenDocDirectives(raw)
       if (directives.length === 0) {
         tracker.ignore(sessionID, message.id)
@@ -112,44 +110,37 @@ export function OpenBioDocAutoOpenWatcher(props: {
 }
 
 export function OpenBioDocToggle() {
-  const workbench = useDocWorkbench()
-  const rightMount = useTitlebarRightMount()
+  const header = useDocWorkbenchHeader()
 
   return (
-    <Show when={rightMount()} keyed>
-      {(mount) => (
-        <Portal mount={mount}>
-          <TooltipV2 placement="bottom" value="Open workspace PDFs in the read-only viewer">
-            <button
-              type="button"
-              data-testid="openbio-doc-toggle-btn"
-              data-openbio-doc-toggle
-              data-active={workbench.isOpen() ? "" : undefined}
-              class="openbio-doc-toggle"
-              aria-expanded={workbench.isOpen()}
-              aria-controls="openbio-doc-workbench"
-              onClick={() => workbench.toggleWorkbench()}
-            >
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-                <path
-                  d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8h4M6 10.5h4"
-                  stroke="currentColor"
-                  stroke-width="1.25"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              <span>Documents</span>
-              <Show when={workbench.tabs().length > 0}>
-                <span data-testid="openbio-doc-toggle-count" class="openbio-doc-toggle-count">
-                  {workbench.tabs().length}
-                </span>
-              </Show>
-            </button>
-          </TooltipV2>
-        </Portal>
-      )}
-    </Show>
+    <TooltipV2 placement="bottom" value="Open project PDFs in the read-only viewer">
+      <button
+        type="button"
+        data-testid="openbio-doc-toggle-btn"
+        data-openbio-doc-toggle
+        data-active={header.isOpen() ? "" : undefined}
+        class="openbio-doc-toggle"
+        aria-expanded={header.isOpen()}
+        aria-controls="openbio-doc-workbench"
+        onClick={() => header.toggle()}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <path
+            d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8h4M6 10.5h4"
+            stroke="currentColor"
+            stroke-width="1.25"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span>Documents</span>
+        <Show when={header.tabCount() > 0}>
+          <span data-testid="openbio-doc-toggle-count" class="openbio-doc-toggle-count">
+            {header.tabCount()}
+          </span>
+        </Show>
+      </button>
+    </TooltipV2>
   )
 }
 
@@ -157,6 +148,8 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
   const workbench = useDocWorkbench()
   const [pickerOpen, setPickerOpen] = createSignal(false)
   let rootRef: HTMLDivElement | undefined
+  let pickerRef: HTMLElement | undefined
+  let browseRef: HTMLButtonElement | undefined
 
   const isChat = () => props.openbio.mode() === "chat"
   const activePath = () => workbench.activeTab()
@@ -235,9 +228,26 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
     }
     const timer = window.setInterval(check, 5000)
     window.addEventListener("focus", check)
+    const onPointerDown = (event: PointerEvent) => {
+      if (!pickerOpen()) return
+      const target = event.target as Node | null
+      if (!target) return
+      if (pickerRef?.contains(target) || browseRef?.contains(target)) return
+      setPickerOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !pickerOpen()) return
+      event.preventDefault()
+      event.stopPropagation()
+      setPickerOpen(false)
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    window.addEventListener("keydown", onKeyDown)
     onCleanup(() => {
       window.clearInterval(timer)
       window.removeEventListener("focus", check)
+      document.removeEventListener("pointerdown", onPointerDown)
+      window.removeEventListener("keydown", onKeyDown)
     })
   })
 
@@ -267,12 +277,14 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
         <div class="openbio-doc-tabbar" data-testid="openbio-doc-tabbar">
           <button
             type="button"
+            ref={browseRef}
             data-testid="openbio-doc-browse-btn"
             class="openbio-doc-browse-btn"
+            aria-label="Browse project files"
             aria-expanded={pickerOpen()}
             onClick={() => setPickerOpen((value) => !value)}
           >
-            + PDFs
+            + Files
           </button>
           <div class="openbio-doc-tabs" role="tablist" aria-label="Open PDF tabs">
             <For each={workbench.tabs()}>
@@ -333,7 +345,7 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
               when={!isChat()}
               fallback={
                 <span data-testid="openbio-doc-chat-isolated-badge" class="openbio-doc-chat-isolated">
-                  Chat AI cannot access files
+                  Chat AI cannot access project files
                 </span>
               }
             >
@@ -382,6 +394,7 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
 
       <Show when={pickerOpen()}>
         <section
+          ref={pickerRef}
           data-testid="openbio-doc-picker"
           class="openbio-doc-picker-panel"
           data-component="openbio-doc-picker"
@@ -391,7 +404,7 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
               type="search"
               data-testid="openbio-doc-search"
               class="openbio-doc-search"
-              placeholder="Search workspace PDFs"
+              placeholder="Search project files..."
               value={workbench.state.searchQuery}
               onInput={(event) => workbench.setSearchQuery(event.currentTarget.value)}
             />
@@ -410,15 +423,15 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
             {(error) => <div class="openbio-doc-inline-error">{error()}</div>}
           </Show>
 
-          <div class="openbio-doc-picker-list" role="listbox" aria-label="Workspace PDFs">
+          <div class="openbio-doc-picker-list" role="listbox" aria-label="Project PDFs">
             <Show
               when={filteredFiles().length > 0}
               fallback={
                 <div class="openbio-doc-picker-empty">
                   {workbench.state.loadingList
-                    ? "Loading PDFs…"
+                    ? "Loading project files…"
                     : workbench.state.files.length === 0
-                      ? "No PDF files found in this workspace yet"
+                      ? "No documents in this project yet"
                       : "No matching PDFs."}
                 </div>
               }
@@ -434,6 +447,7 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
                     aria-selected={activePath() === file.path}
                     onClick={() => {
                       setPickerOpen(false)
+                      workbench.setSearchQuery("")
                       void workbench.openPdfTab(file.path)
                     }}
                   >
@@ -483,23 +497,23 @@ export function DocWorkbench(props: { openbio: OpenBioPairController }) {
           }
         >
           <div class="openbio-doc-empty" data-testid="openbio-doc-empty">
-            <div class="openbio-doc-empty-title">Workspace PDFs</div>
+            <div class="openbio-doc-empty-title">Project files</div>
             <Show
               when={quickFiles().length > 0}
               fallback={
                 <p class="openbio-doc-empty-copy">
                   {workbench.state.loadingList
-                    ? "Loading workspace PDFs…"
-                    : "No PDF files found in this workspace yet"}
+                    ? "Loading project files…"
+                    : "No documents in this project yet"}
                 </p>
               }
             >
               <p class="openbio-doc-empty-copy">
-                Choose a workspace PDF to read it side-by-side. This viewer is strictly read-only — ask Agent
+                Choose a project PDF to read it side-by-side. This viewer is strictly read-only — ask Agent
                 to edit and recompile documents.
               </p>
               <div class="openbio-doc-quick-list">
-                <div class="openbio-doc-quick-label">Workspace PDFs</div>
+                <div class="openbio-doc-quick-label">Project files</div>
                 <For each={quickFiles()}>
                   {(file) => (
                     <button

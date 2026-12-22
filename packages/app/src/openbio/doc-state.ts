@@ -392,13 +392,12 @@ function setSearchQuery(value: string) {
   setState("searchQuery", value)
 }
 
-function releaseResources() {
-  cancelPdfLoad()
-  listAbort?.abort()
-  listAbort = undefined
-  clearUpdatedNotice()
-  clearRawBlob()
-  setState("pdfLoading", false)
+export function useDocWorkbenchHeader() {
+  return {
+    isOpen: () => persistedState.open,
+    tabCount: () => persistedState.tabs.length,
+    toggle: toggleWorkbench,
+  }
 }
 
 export function clampDocSplitWidthPct(value: number) {
@@ -435,6 +434,15 @@ export function useDocWorkbench() {
     setSearchQuery,
     releaseResources,
   }
+}
+
+function releaseResources() {
+  cancelPdfLoad()
+  listAbort?.abort()
+  listAbort = undefined
+  clearUpdatedNotice()
+  clearRawBlob()
+  setState("pdfLoading", false)
 }
 
 export type DocWorkbenchController = ReturnType<typeof useDocWorkbench>

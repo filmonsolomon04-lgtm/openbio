@@ -1,7 +1,7 @@
 import type { Message, Part } from "@opencode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import type { Prompt } from "@/context/prompt-state"
-import { stripOpenDocDirectives } from "./doc-client"
+import { extractOpenDocDirectives, stripOpenDocDirectives } from "./doc-client"
 import { isPlanFamilyAgent } from "./virtual-team"
 
 export const HANDOFF_TEXT_LIMIT = 24000
@@ -49,6 +49,18 @@ function clip(text: string, limit = HANDOFF_TEXT_LIMIT) {
   return `${cut.trimEnd()}${HANDOFF_TRUNCATION_NOTE}`
 }
 
+export function rawAssistantText(parts: readonly Part[] | undefined, limit = HANDOFF_TEXT_LIMIT) {
+  if (!parts) return ""
+  return clip(
+    parts
+      .filter((part) => part.type === "text" && !part.synthetic && !part.ignored)
+      .map((part) => (part.type === "text" ? part.text.trim() : ""))
+      .filter(Boolean)
+      .join("\n\n"),
+    limit,
+  )
+}
+
 export function cleanAssistantText(parts: readonly Part[] | undefined, limit = HANDOFF_TEXT_LIMIT) {
   if (!parts) return ""
   return clip(
@@ -59,6 +71,42 @@ export function cleanAssistantText(parts: readonly Part[] | undefined, limit = H
       .join("\n\n"),
     limit,
   )
+}
+
+export const DOC_OPEN_ACK_LIMIT = 400
+
+export type ShouldShowPlanToAgentButtonInput = {
+  completed: boolean
+  streaming?: boolean
+  thinking?: boolean
+  isFinalReply?: boolean
+  rawText?: string
+  text?: string
+}
+
+function hasMultiItemActionList(text: string) {
+  const items = text
+    .split(/\r?\n/)
+    .filter((line) => /^\s*(?:[-*+•]|\d+[.)])\s+\S/.test(line))
+  return items.length >= 2
+}
+
+export function shouldShowPlanToAgentButton(input: ShouldShowPlanToAgentButtonInput): boolean {
+  if (!input.completed || input.streaming === true || input.thinking === true) return false
+  if (input.isFinalReply === false) return false
+  const raw = input.rawText ?? ""
+  const visible = (input.text ?? stripOpenDocDirectives(raw)).trim()
+  if (!visible) return false
+  const hasDirective =
+    extractOpenDocDirectives(raw).length > 0 || /\[\[\s*OPEN_DOC\s*:/i.test(raw)
+  if (
+    hasDirective &&
+    visible.length <= DOC_OPEN_ACK_LIMIT &&
+    !hasMultiItemActionList(visible)
+  ) {
+    return false
+  }
+  return true
 }
 
 export function modifiedFiles(diffs: readonly HandoffDiff[] | undefined) {

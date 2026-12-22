@@ -7,6 +7,8 @@ import {
   formatPlanToAgentPrompt,
   HANDOFF_TEXT_LIMIT,
   HANDOFF_TRUNCATION_NOTE,
+  rawAssistantText,
+  shouldShowPlanToAgentButton,
   type HandoffLabels,
 } from "./handoff"
 
@@ -17,6 +19,104 @@ const labels: HandoffLabels = {
   reviewFooter: "Please check for gaps, inconsistencies, or next steps:",
   emptySummary: "(no summary available)",
 }
+
+describe("shouldShowPlanToAgentButton", () => {
+  const actionablePlan = [
+    "## Action Plan",
+    "",
+    "1. Tighten the CMC stability narrative and align release specifications.",
+    "2. Update the clinical endpoint table and cross-check the biostatistical assumptions.",
+    "3. Ask Sophie (Regulatory Affairs) to review the FDA briefing package before handoff.",
+  ].join("\n")
+
+  test("is hidden while streaming, incomplete, thinking, or on intermediate tool-only messages", () => {
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: false,
+        streaming: true,
+        rawText: actionablePlan,
+        text: actionablePlan,
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        streaming: true,
+        rawText: actionablePlan,
+        text: actionablePlan,
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        thinking: true,
+        rawText: actionablePlan,
+        text: actionablePlan,
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        isFinalReply: false,
+        rawText: actionablePlan,
+        text: actionablePlan,
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        rawText: "",
+        text: "",
+      }),
+    ).toBe(false)
+  })
+
+  test("skips short doc-open acknowledgements with an OPEN_DOC directive", () => {
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        rawText:
+          "Here is the PIND meeting request — I've opened it in the viewer for you. [[OPEN_DOC: drafts/pind_meeting_request.pdf]]",
+        text: "Here is the PIND meeting request — I've opened it in the viewer for you.",
+      }),
+    ).toBe(false)
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        rawText: "Opening the meeting request [[OPEN_DOC: drafts/pind_meeting_request.pdf]] for review.",
+      }),
+    ).toBe(false)
+  })
+
+  test("shows one clean handoff on completed actionable Plan replies and long directive reviews", () => {
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        isFinalReply: true,
+        rawText: actionablePlan,
+        text: actionablePlan,
+      }),
+    ).toBe(true)
+    const longReview = `${"Review the regulatory briefing section carefully. ".repeat(10)} [[OPEN_DOC: regulatory/pind_briefing.pdf]]`
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        isFinalReply: true,
+        rawText: longReview,
+      }),
+    ).toBe(true)
+    const listedWithDirective = `Here is the opened PDF. [[OPEN_DOC: drafts/a.pdf]]\n\n- Edit the clinical section.\n- Recompile the PDF.`
+    expect(
+      shouldShowPlanToAgentButton({
+        completed: true,
+        rawText: listedWithDirective,
+      }),
+    ).toBe(true)
+    expect(
+      rawAssistantText([{ type: "text", text: "Opened [[OPEN_DOC: drafts/a.pdf]]" }] as unknown as Part[]),
+    ).toBe("Opened [[OPEN_DOC: drafts/a.pdf]]")
+  })
+})
 
 describe("OpenBio handoff limits", () => {
   test("keeps rich multi-specialist strategy memos intact for Send to Agent", () => {

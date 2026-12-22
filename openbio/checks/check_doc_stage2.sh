@@ -38,12 +38,13 @@ if (
       --conditions=solid \
       --preload ../ui/test/solid-jsx.ts \
       --preload ./happydom.ts \
+      src/openbio/handoff.test.ts \
       src/openbio/doc-client.test.ts
 ) >"$row2_log" 2>&1; then
   row2_summary=$(grep -E '[0-9]+ pass' "$row2_log" | tail -n 1 | sed 's/^ *//')
-  pass "DOC3 unit tests: doc-client.test.ts passed (${row2_summary:-PASS})"
+  pass "DOC3.1 unit tests: handoff.test.ts + doc-client.test.ts passed (${row2_summary:-PASS})"
 else
-  fail "DOC3 unit tests: doc-client.test.ts failed"
+  fail "DOC3.1 unit tests: handoff.test.ts + doc-client.test.ts failed"
   tail -n 60 "$row2_log"
 fi
 

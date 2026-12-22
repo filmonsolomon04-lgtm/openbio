@@ -69,7 +69,9 @@ import {
   collectAgentSummary,
   formatAgentReviewPrompt,
   formatPlanToAgentPrompt,
+  rawAssistantText,
   resolveHandoffMode,
+  shouldShowPlanToAgentButton,
   type HandoffLabels,
 } from "@/openbio/handoff"
 import { MeetingActionItems } from "@/openbio/meeting-action-items"
@@ -1105,12 +1107,25 @@ export function MessageTimeline(props: {
           ? [group.ref.messageID]
           : [...new Set(group.refs.map((ref) => ref.messageID))]
       const key = `assistant-part:${current.userMessageID}:${group.key}`
+      const finalMessage = (assistantMessagesByParent().get(current.userMessageID) ?? emptyAssistantMessages).at(-1)
+      const status = sessionStatus().type
+      const turnActive = workingTurn(current.userMessageID) || status === "busy" || status === "retry"
       return messageIDs.filter((id) => {
+        if (!finalMessage || finalMessage.id !== id) return false
         if (assistantLastRowKey().get(id) !== key) return false
         const message = messageByID().get(id)
         if (message?.role !== "assistant") return false
         const resolved = handoffMode(id)
-        return resolved === "plan" || resolved === "agent"
+        if (resolved !== "plan" && resolved !== "agent") return false
+        const parts = getMsgParts(id)
+        return shouldShowPlanToAgentButton({
+          completed: typeof message.time?.completed === "number" || status === "idle",
+          streaming: turnActive,
+          thinking: turnActive,
+          isFinalReply: true,
+          rawText: rawAssistantText(parts),
+          text: cleanAssistantText(parts),
+        })
       })
     })
     return (

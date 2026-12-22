@@ -95,12 +95,15 @@ function assistantMessage(id: string, parentID: string, sessionID: string, text:
 
 async function openPdfFromPicker(page: Page, path: string) {
   await page.getByTestId("openbio-doc-browse-btn").click()
+  const picker = page.getByTestId("openbio-doc-picker")
+  await expect(picker).toBeVisible()
   const search = page.getByTestId("openbio-doc-search")
-  await expect(search).toBeVisible()
+  await expect(search).toHaveAttribute("placeholder", "Search project files...")
   await search.fill("")
   const item = page.locator(`[data-testid="openbio-doc-item"][data-doc-path="${path}"]`)
   await expect(item).toBeVisible()
   await item.click()
+  await expect(picker).toHaveCount(0)
   await expect(page.getByTestId("openbio-doc-workbench")).toBeVisible()
 }
 
@@ -191,10 +194,18 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       ],
     ])
 
-    const pushAssistantReply = (sessionID: string, parentID: string, text: string) => {
+    const pushAssistantReply = (
+      sessionID: string,
+      parentID: string,
+      text: string,
+      options?: { completed?: boolean },
+    ) => {
       replyCounter += 1
       const messageID = `msg_doc_auto_${Date.now()}_${replyCounter}`
       const assistant = assistantMessage(messageID, parentID, sessionID, text)
+      const created = Date.now()
+      assistant.info.time =
+        options?.completed === false ? { created } : { created, completed: created + 1 }
       const list = messagesBySession.get(sessionID) ?? []
       list.push(assistant)
       messagesBySession.set(sessionID, list)
@@ -213,6 +224,16 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
         },
       )
       return messageID
+    }
+    const pushSessionStatus = (status: Record<string, unknown>) => {
+      pendingEvents.push({
+        directory,
+        payload: {
+          id: `evt_status_${Date.now()}_${replyCounter++}`,
+          type: "session.status",
+          properties: { sessionID: planSessionID, status },
+        },
+      })
     }
 
     page.on("request", (request) => {
@@ -398,15 +419,32 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
 
       await expectAppVisible(composer)
       await expect(modeToggle.locator('[data-openbio-mode="plan"]')).toHaveAttribute("aria-pressed", "true")
+      await expect(docToggle).toHaveCount(1)
       await expect(docToggle).toBeVisible()
       await expect(workbench).toHaveCount(0)
 
-      // Open split-screen viewer and two PDF tabs via + PDFs.
+      // Open split-screen viewer; strictly one Documents header button.
       await docToggle.click()
       await expect(workbench).toBeVisible()
       await expect(page.getByTestId("openbio-doc-tabbar")).toBeVisible()
-      await expect(page.getByTestId("openbio-doc-browse-btn")).toContainText("+ PDFs")
+      await expect(page.getByTestId("openbio-doc-browse-btn")).toContainText("+ Files")
       await expect(page.getByTestId("openbio-doc-collapse-btn")).toBeVisible()
+      await expect(workbench).not.toContainText(/workspace/i)
+
+      // File picker search copy uses project wording and Escape closes the picker.
+      await page.getByTestId("openbio-doc-browse-btn").click()
+      await expect(page.getByTestId("openbio-doc-picker")).toBeVisible()
+      await expect(page.getByTestId("openbio-doc-search")).toHaveAttribute(
+        "placeholder",
+        "Search project files...",
+      )
+      await page.keyboard.press("Escape")
+      await expect(page.getByTestId("openbio-doc-picker")).toHaveCount(0)
+      await page.getByTestId("openbio-doc-browse-btn").click()
+      await expect(page.getByTestId("openbio-doc-picker")).toBeVisible()
+      await page.locator('[data-component="openbio-composer"]').click({ position: { x: 4, y: 4 } })
+      await expect(page.getByTestId("openbio-doc-picker")).toHaveCount(0)
+
       await openPdfFromPicker(page, PDF_PATH)
       await expect(page.getByTestId("openbio-doc-pdf-frame")).toHaveAttribute("src", /^blob:/)
       await openPdfFromPicker(page, SECOND_PDF_PATH)
@@ -448,14 +486,30 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await expect(page.getByTestId("openbio-doc-updated-pill")).toContainText("PDF updated")
       await expect.poll(() => rawRequests.at(-1)?.path).toBe(PDF_PATH)
 
-      // New assistant message with [[OPEN_DOC: ...]] renders clean text and auto-opens its PDF tab.
+      // While thinking/exploring, no Send to Agent button appears even with actionable text.
+      const sendToAgent = page.locator('[data-action="openbio-send-to-agent"]')
+      pushSessionStatus({ type: "busy" })
+      pushAssistantReply(
+        planSessionID,
+        userMsg.info.id,
+        "## Draft Plan\n\n1. Update the clinical section.\n2. Recompile the briefing PDF.",
+      )
+      pushAssistantReply(planSessionID, userMsg.info.id, "Exploring 2 reads, 4 searches", {
+        completed: false,
+      })
+      await expect(page.getByText("Exploring 2 reads, 4 searches")).toBeVisible()
+      await expect(sendToAgent).toHaveCount(0)
+      pushSessionStatus({ type: "idle" })
+
+      // Short [[OPEN_DOC: ...]] acknowledgement opens the PDF without any Send to Agent button.
       const directiveMessageID = pushAssistantReply(
         planSessionID,
         userMsg.info.id,
-        "Opening the meeting request [[OPEN_DOC: drafts/pind_meeting_request.pdf]] for review.",
+        "Here is the meeting request — I've opened it in the viewer for you. [[OPEN_DOC: drafts/pind_meeting_request.pdf]]",
       )
-      await expect(page.getByText("Opening the meeting request")).toBeVisible()
+      await expect(page.getByText("Here is the meeting request")).toBeVisible()
       await expect(page.locator("body")).not.toContainText("[[OPEN_DOC")
+      await expect(sendToAgent).toHaveCount(0)
       await expect
         .poll(() => rawRequests.map((item) => item.path))
         .toContain(DIRECTIVE_PDF_PATH)
@@ -473,6 +527,7 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await page.getByTestId("openbio-doc-edit-agent-btn").click()
       await expect(page).toHaveURL(new RegExp(`${agentSessionPrefix}_1`))
       await expect(modeToggle.locator('[data-openbio-mode="agent"]')).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByTestId("openbio-doc-toggle-btn")).toHaveCount(1)
       await expect
         .poll(async () => (await editor.innerText()).trim())
         .toContain("@regulatory/pind_briefing.md")
@@ -489,11 +544,13 @@ test.describe("OpenBio PDF-only multi-tab read-only workbench", () => {
       await chatCreate
       await expect(page).toHaveURL(new RegExp(`${chatSessionPrefix}_1`))
       await expect(modeToggle.locator('[data-openbio-mode="chat"]')).toHaveAttribute("aria-pressed", "true")
+      await expect(page.getByTestId("openbio-doc-toggle-btn")).toHaveCount(1)
       await expect(workbench).toBeVisible()
       await expect(page.getByTestId("openbio-doc-pdf-frame")).toHaveAttribute("src", /^blob:/)
       await expect(page.getByTestId("openbio-doc-chat-isolated-badge")).toHaveText(
-        "Chat AI cannot access files",
+        "Chat AI cannot access project files",
       )
+      await expect(workbench).not.toContainText(/workspace/i)
       await expect(page.getByTestId("openbio-doc-review-plan-btn")).toHaveCount(0)
       await expect(page.getByTestId("openbio-doc-edit-agent-btn")).toHaveCount(0)
       await expect(page.getByTestId("openbio-doc-readonly-pill")).toHaveText("Read-only PDF")
