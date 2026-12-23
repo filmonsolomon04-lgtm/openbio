@@ -33,7 +33,14 @@ import {
   type HuddleTurnExecution,
 } from "./huddle-orchestrator"
 import { getVirtualTeamMember } from "./virtual-team"
-import { detectDirectAddressee, stripHuddleControlDirectives } from "./huddle-directives"
+import {
+  WRAP_UP_PLAN_MARKER,
+  createWrapUpPlanAutoTrigger,
+  detectDirectAddressee,
+  hasWrapUpPlanMarker,
+  stripHuddleControlDirectives,
+  stripWrapUpPlanMarker,
+} from "./huddle-directives"
 import { parseSpecialistActionItems } from "./meeting-minutes"
 
 const sophie = getVirtualTeamMember("sophie-reg")!
@@ -753,20 +760,19 @@ describe("huddle prompt tagging and minutes export", () => {
     expect(markdown).toContain("# Team Meeting Minutes — Phase 1/2 PIND Strategy Review")
     expect(markdown).not.toContain("Team Huddle")
     expect(markdown).toContain("- **Meeting Topic:** Phase 1/2 PIND Strategy Review")
-    expect(markdown).toContain("- **Participants:** Sophie · Regulatory Affairs (sophie-reg)")
-    expect(markdown).toContain("Bob · Biostatistician (bob-biostats)")
+    expect(markdown).toContain("- **Participants:** Sophie (Regulatory Affairs), Bob (Biostatistician), Marcus (CMC & Biopharm)")
     expect(markdown).toContain("- **Turns:** 3")
     expect(markdown).toContain("## Transcript")
     expect(markdown).toContain("### 2026-01-01 09:05 UTC — You")
-    expect(markdown).toContain("### 2026-01-01 09:06 UTC — Sophie · Regulatory Affairs (sophie-reg)")
+    expect(markdown).toContain("### 2026-01-01 09:06 UTC — Sophie (Regulatory Affairs)")
     expect(markdown).toContain("The briefing needs a clearer agency question list.")
     expect(markdown).toContain("## Prioritized Gap List")
     expect(markdown).not.toContain("## Action Items")
     expect(markdown).toContain(
       [
-        "- **[bob-biostats | High]** Define estimand — Pre-specify the intercurrent-event strategy.",
-        "- **[sophie-reg | Medium]** Sharpen agency questions — Add prioritized FDA questions.",
-        "- **[marcus-cmc | Low]** Document release specs — Add specification rationale.",
+        "- **Bob (Biostatistician) | High** Define estimand — Pre-specify the intercurrent-event strategy.",
+        "- **Sophie (Regulatory Affairs) | Medium** Sharpen agency questions — Add prioritized FDA questions.",
+        "- **Marcus (CMC & Biopharm) | Low** Document release specs — Add specification rationale.",
       ].join("\n"),
     )
   })
@@ -781,7 +787,7 @@ describe("huddle prompt tagging and minutes export", () => {
     })
     expect(markdown).toContain("# Team Meeting Minutes — Team Meeting")
     expect(markdown).toContain("- **Meeting Topic:** Team Meeting")
-    expect(markdown).toContain("- **Participants:** Sophie · Regulatory Affairs (sophie-reg)")
+    expect(markdown).toContain("- **Participants:** Sophie (Regulatory Affairs)")
     expect(markdown).toContain("_No transcript turns recorded._")
     expect(markdown).toContain("## Meeting Summary & Confirmed Facts")
     expect(markdown).toContain("## Open Unknowns")
@@ -1345,7 +1351,7 @@ describe("huddle Elena-chaired iterative discovery call", () => {
     expect(markdown).toContain("1. Draft the clinical overview.")
     expect(markdown).toContain("## Specialist Action Items")
     expect(markdown).toContain(
-      "- **[bob-biostats | High]** Draft endpoint estimand — Pre-specify the overall survival analysis.",
+      "- **Bob (Biostatistician) | High** Draft endpoint estimand — Pre-specify the overall survival analysis.",
     )
     expect(markdown).toContain("## Suggested Next Call Checkpoints")
     expect(markdown).toContain("- Review the endpoint estimand on the next call.")
@@ -1732,5 +1738,143 @@ describe("VT4.10 direct discipline routing, minutes dedupe, and literature actio
     expect(markdown.match(/Goal is IND-enabling studies/g)).toHaveLength(1)
     expect(markdown.match(/Which clinical endpoint anchors the package\?/g)).toHaveLength(1)
     expect(markdown).not.toContain("which clinical endpoint anchors the package")
+  })
+})
+
+describe("VT4.11 minutes cleanup, WRAP_UP_PLAN marker, and streaming turn metadata", () => {
+  const roster = ["sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc"] as const
+
+  test("strips internal markers from minutes, avoids duplicate X — X, and replaces raw specialist IDs", () => {
+    const entries: HuddleTranscriptEntry[] = [
+      createHuddleEntry({
+        id: "e1",
+        role: "specialist",
+        agentId: "marcus-cmc",
+        speakerName: "Marcus",
+        text: "Build the CTD [[READY_FOR_AGENT]] [[OPEN_DOC: drafts/ctd.pdf]] [[OPEN_AUDIT]] [[WRAP_UP_PLAN]]",
+        timestamp: Date.UTC(2026, 0, 1, 9, 0),
+      }),
+    ]
+    const items = parseSpecialistActionItems(
+      [
+        "- **[marcus-cmc | High]** Build the CTD — Build the CTD",
+        "- **[sophie-reg | High]** Confirm strategy — Confirm strategy",
+        "- **[director | Medium]** Send plan — Send plan",
+      ].join("\n"),
+    )
+    const markdown = formatHuddleMinutesMarkdown({
+      mode: "strategy",
+      roundType: "kickoff",
+      topic: "PIND 172578",
+      participants: ["director", "sophie-reg", "marcus-cmc"],
+      entries,
+      actionItems: items,
+      discoveredFacts: ["Asset is PEG-IGF-1 [[READY_FOR_AGENT]]"],
+      openQuestions: ["Confirm CMC release [[OPEN_AUDIT]]"],
+      wrapUpPlan: "## Proposed Action Plan (for Agent Mode)\n1. Draft [[OPEN_DOC: drafts/a.pdf]]\n[[WRAP_UP_PLAN]]",
+    })
+    expect(markdown).not.toContain("[[READY_FOR_AGENT]]")
+    expect(markdown).not.toContain("[[OPEN_DOC")
+    expect(markdown).not.toContain("[[OPEN_AUDIT]]")
+    expect(markdown).not.toContain("[[WRAP_UP_PLAN]]")
+    expect(markdown).not.toContain("Build the CTD — Build the CTD")
+    expect(markdown).not.toContain("Confirm strategy — Confirm strategy")
+    expect(markdown).not.toContain("Send plan — Send plan")
+    const actionSection = markdown.split("## Specialist Action Items")[1] ?? ""
+    expect(actionSection.match(/Build the CTD/g)).toHaveLength(1)
+    expect(markdown).toContain("- **Marcus (CMC & Biopharm) | High** Build the CTD")
+    expect(markdown).toContain("- **Sophie (Regulatory Affairs) | High** Confirm strategy")
+    expect(markdown).toContain("- **Elena (Project Director) | Medium** Send plan")
+    for (const rawId of ["marcus-cmc", "sophie-reg", "director", "jenny-md", "bob-biostats"]) {
+      expect(markdown).not.toContain(rawId)
+    }
+    expect(markdown).toContain("Marcus (CMC & Biopharm)")
+  })
+
+  test("detects and strips WRAP_UP_PLAN and auto-triggers only once per turn", () => {
+    expect(WRAP_UP_PLAN_MARKER).toBe("[[WRAP_UP_PLAN]]")
+    expect(hasWrapUpPlanMarker("We can write that up. [[WRAP_UP_PLAN]]")).toBe(true)
+    expect(hasWrapUpPlanMarker("We can write that up.")).toBe(false)
+    expect(stripWrapUpPlanMarker("We can write that up. [[WRAP_UP_PLAN]]").trim()).toBe(
+      "We can write that up.",
+    )
+    const directive = parseChairDirective(
+      "I'll put the written action plan together now.\n[[WRAP_UP_PLAN]]",
+      roster,
+    )
+    expect(directive.text).toBe("I'll put the written action plan together now.")
+    expect(directive.wrapUpPlanRequested).toBe(true)
+    expect(directive.text).not.toContain("WRAP_UP_PLAN")
+
+    const trigger = createWrapUpPlanAutoTrigger()
+    expect(trigger.claim("turn-1")).toBe(true)
+    expect(trigger.claim("turn-1")).toBe(false)
+    expect(trigger.claim("turn-2")).toBe(true)
+    trigger.reset("turn-2")
+    expect(trigger.claim("turn-2")).toBe(true)
+  })
+
+  test("instructs structured discovery rhythm and optional WRAP_UP_PLAN on explicit confirmation", async () => {
+    const prompt = buildChairRoutingPrompt({
+      topic: "PIND 172578 strategy",
+      specialists: roster,
+      userMessage: "I'm good for now — go ahead make an action plan.",
+    })
+    expect(prompt).toContain("3–5 focused qualifying questions")
+    expect(prompt).toContain("goal/context, current data/status, key constraint, and immediate deliverable")
+    expect(prompt).toContain("[[WRAP_UP_PLAN]]")
+    expect(prompt).toContain("explicitly confirms")
+    expect(prompt).toContain("1–2 crisp sentences")
+
+    const specialistPrompt = buildDiscoverySpecialistPrompt({
+      topic: "PIND 172578 strategy",
+      specialist: getVirtualTeamMember("sophie-reg")!,
+      userMessage: "What should we do next?",
+    })
+    expect(specialistPrompt).toContain("Keep live Team Meeting spoken turns tight: 1–2 crisp sentences")
+
+    const entries: HuddleTranscriptEntry[] = []
+    const beat = await runDiscoveryBeat({
+      topic: "PIND 172578 strategy",
+      roster,
+      userMessage: "I'm good for now — go ahead make an action plan.",
+      executeTurn: async () => "I'll put the written action plan together now.\n[[WRAP_UP_PLAN]]",
+      onEntry: (entry) => entries.push(entry),
+    })
+    expect(beat.wrapUpPlanRequested).toBe(true)
+    expect(entries[0]!.text).toBe("I'll put the written action plan together now.")
+    expect(entries[0]!.text).not.toContain("WRAP_UP_PLAN")
+  })
+
+  test("marks active turns for streaming speech and prefetched follow-ups as non-streaming", async () => {
+    const seen: Array<{ agent: string; streamSpeech?: boolean; speechKey?: string }> = []
+    const beats = await runDiscoveryBeat({
+      topic: "PIND 172578 strategy",
+      roster,
+      userMessage: "We have a Phase 1/2 asset and want a pre-IND briefing.",
+      createId: (() => {
+        let id = 0
+        return () => `stream-${++id}`
+      })(),
+      executeTurn: async (turn) => {
+        seen.push({
+          agent: turn.specialist.id,
+          streamSpeech: turn.streamSpeech,
+          speechKey: turn.speechKey,
+        })
+        if (turn.specialist.id === "director") {
+          return "Let's bring in Marcus.\nNEXT_SPEAKER: marcus-cmc"
+        }
+        return "What is your current CMC process?"
+      },
+      speakTurn: async () => {},
+    })
+    expect(beats.error).toBeUndefined()
+    expect(seen.map((item) => item.agent)).toEqual(["director", "marcus-cmc"])
+    expect(seen[0]!.streamSpeech).toBe(true)
+    expect(seen[1]!.streamSpeech).toBe(false)
+    expect(seen[0]!.speechKey).toBeTruthy()
+    expect(seen[1]!.speechKey).toBeTruthy()
+    expect(seen[0]!.speechKey).not.toBe(seen[1]!.speechKey)
   })
 })

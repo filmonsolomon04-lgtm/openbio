@@ -120,6 +120,13 @@ const RECORDER_MIME_TYPES = [
 ] as const
 
 const SPOKEN_EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\uFE0F\u200D\u20E3]/gu
+const NON_LATIN_SCRIPT_SOURCE =
+  "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Bopomofo}\\p{Script=Cyrillic}\\p{Script=Arabic}\\p{Script=Hebrew}"
+const NON_LATIN_CHAR_RE = new RegExp(`[${NON_LATIN_SCRIPT_SOURCE}]`, "gu")
+const NON_LATIN_PAREN_RE = new RegExp(
+  `[（(]\\s*[^()（）\n]*[${NON_LATIN_SCRIPT_SOURCE}][^()（）\n]*\\s*[）)]`,
+  "gu",
+)
 const SPOKEN_PREAMBLE_FROM_RE =
   /^from\s+[^()\n]{1,60}\([^()\n]*(?:director|lead|writer|publisher|reviewer|biostatistician|specialist|verifier|affairs|manager|officer|scientist|engineer|team|qa|qc|medical|regulatory|clinical|cmc|nonclinical|pharmacology)[^()\n]*\)[^\n]*$/i
 const SPOKEN_PREAMBLE_WORKSPACE_RE = /^workspace note\s*:[^\n]*$/i
@@ -262,9 +269,16 @@ const SPOKEN_STANDALONE_FILE_RE = new RegExp(
 export function normalizeBiotechSpeechText(text: string): string {
   if (!text) return ""
   let value = stripHuddleControlDirectives(text)
+    .replace(/\[\[\s*OPEN_DOC\s*:[^\]\r\n]*?\]\]/gi, " ")
+    .replace(/\[\[\s*READY_FOR_AGENT\s*\]\]/gi, " ")
+    .replace(/\[\[\s*OPEN_AUDIT\s*\]\]/gi, " ")
+    .replace(/\[\[\s*WRAP_UP_PLAN\s*\]\]/gi, " ")
     .replace(/\r\n?/g, "\n")
     .replace(/`/g, "")
-    .replace(/\[\[\s*READY_FOR_AGENT\s*\]\]/gi, " ")
+    .replace(/\bNo\.\s*(?=[0-9A-Z])/gi, "number ")
+
+  // Speech-only: drop non-Latin parenthetical glosses and any stray non-Latin script characters.
+  value = value.replace(NON_LATIN_PAREN_RE, " ").replace(NON_LATIN_CHAR_RE, " ")
 
   // Strip parenthetical filenames/paths completely, then speak standalone filenames as plain words.
   value = value.replace(SPOKEN_PARENTHETICAL_FILE_RE, " ")
@@ -484,6 +498,39 @@ function splitSentences(text: string): string[] {
   const tail = text.slice(start).trim()
   if (tail) sentences.push(tail)
   return sentences
+}
+
+export function splitCompletedSpeechSentences(text: string): {
+  sentences: string[]
+  remainder: string
+} {
+  const normalized = (text ?? "").replace(/\r\n?/g, "\n")
+  const sentences: string[] = []
+  let start = 0
+  let index = 0
+  while (index < normalized.length) {
+    const char = normalized[index]
+    if (char !== "." && char !== "!" && char !== "?") {
+      index++
+      continue
+    }
+    let end = index + 1
+    while (end < normalized.length && /[.!?]/.test(normalized[end]!)) end++
+    while (end < normalized.length && /["')\]]/.test(normalized[end]!)) end++
+    const next = normalized[end]
+    const hasBoundary =
+      end >= normalized.length || (next !== undefined && /\s/.test(next))
+    const abbreviation = char === "." && isAbbreviationBeforePeriod(normalized.slice(start, index))
+    if (hasBoundary && !abbreviation) {
+      const sentence = normalized.slice(start, end).trim()
+      if (sentence) sentences.push(sentence)
+      start = end
+      index = end
+      continue
+    }
+    index = end
+  }
+  return { sentences, remainder: normalized.slice(start).trim() }
 }
 
 function findSplitIndex(text: string, limit: number): number {

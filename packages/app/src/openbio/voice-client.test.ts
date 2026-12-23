@@ -5,6 +5,7 @@ import {
   filterVoiceTranscript,
   normalizeBiotechSpeechText,
   spellDigitsGrouped,
+  splitCompletedSpeechSentences,
   splitSpeechChunks,
 } from "./voice-client"
 import {
@@ -346,6 +347,44 @@ describe("voice single-active-player controller", () => {
     await secondRun
   })
 
+  test("streams sentence 1 playback, prefetches sentence 2 while playing, and aborts cleanly", async () => {
+    const { controller, fetchCalls, audios } = setup()
+    const firstBlob = new Blob(["first"], { type: "audio/wav" })
+    const secondBlob = new Blob(["second"], { type: "audio/wav" })
+    const handle = controller.speakStreamingMessage({
+      key: "stream:1",
+      agentId: "director",
+      firstMaxChars: 140,
+    })
+    handle.pushText("First sentence.")
+    await flush()
+    expect(fetchCalls).toHaveLength(1)
+    expect(fetchCalls[0]!.text).toContain("First sentence.")
+
+    fetchCalls[0]!.pending.resolve(firstBlob)
+    await flush()
+    expect(controller.state.playbackPhase).toBe("playing")
+    expect(audios).toHaveLength(1)
+    expect(audios[0]!.playCalls).toBe(1)
+
+    // Sentence 2 is synthesized while Sentence 1 is still playing.
+    handle.pushText("Second sentence.")
+    await flush()
+    expect(fetchCalls).toHaveLength(2)
+    expect(fetchCalls[1]!.text).toContain("Second sentence.")
+    expect(fetchCalls[1]!.signal?.aborted).toBe(false)
+    expect(audios).toHaveLength(1)
+
+    controller.stopSpeaking()
+    expect(fetchCalls[1]!.signal?.aborted).toBe(true)
+    expect(audios[0]!.pauseCalls).toBe(1)
+    await handle.done
+    // A stale prefetched sentence resolving after stop is discarded.
+    fetchCalls[1]!.pending.resolve(secondBlob)
+    await flush()
+    expect(audios).toHaveLength(1)
+  })
+
   test("stopSpeaking halts playback and resets state cleanly", async () => {
     const { controller, fetchCalls, audios, revokedUrls } = setup()
     const blob = new Blob(["audio"], { type: "audio/wav" })
@@ -685,5 +724,48 @@ describe("voice transcription prompt and noise filter", () => {
       if (previous === null) localStorage.removeItem(AUTO_SEND_STORAGE_KEY)
       else localStorage.setItem(AUTO_SEND_STORAGE_KEY, previous)
     }
+  })
+})
+
+describe("VT4.11 TTS script cleanup, No. normalization, and streaming sentences", () => {
+  test("strips Japanese and other non-Latin scripts, normalizes No., and strips WRAP_UP_PLAN", () => {
+    const cleaned = cleanTextForSpeech(
+      "Somazon (ソマゾン) 10 mg — approval No. 20600AMZ01434000 [[WRAP_UP_PLAN]]",
+    )
+    expect(cleaned).not.toMatch(/[ソマゾン]/)
+    expect(cleaned).not.toContain("japanese letter")
+    expect(cleaned).not.toContain("WRAP_UP_PLAN")
+    expect(cleaned).not.toContain("[[")
+    expect(cleaned).toContain("Somazon 10 mg")
+    expect(cleaned).toContain("approval number 20600AMZ01434000")
+    expect(cleaned).not.toContain("No.")
+
+    const inline = normalizeBiotechSpeechText(
+      "Drug 中文 name (中文 gloss) and Русский text (عربي) plus 한국어.",
+    )
+    expect(inline).not.toMatch(/[中文Русскийعربي한국어]/)
+    expect(inline).not.toContain("()")
+    expect(inline).toContain("Drug")
+    expect(inline).toContain("name and")
+    expect(inline).toContain("text")
+  })
+
+  test("extracts complete streaming sentences with abbreviation safety", () => {
+    expect(splitCompletedSpeechSentences("First sentence. Second sentence.")).toEqual({
+      sentences: ["First sentence.", "Second sentence."],
+      remainder: "",
+    })
+    expect(splitCompletedSpeechSentences("First sentence. Second")).toEqual({
+      sentences: ["First sentence."],
+      remainder: "Second",
+    })
+    expect(splitCompletedSpeechSentences("Dr. Smith is here. Next")).toEqual({
+      sentences: ["Dr. Smith is here."],
+      remainder: "Next",
+    })
+    expect(splitCompletedSpeechSentences("I think we")).toEqual({
+      sentences: [],
+      remainder: "I think we",
+    })
   })
 })

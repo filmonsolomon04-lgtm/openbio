@@ -173,6 +173,14 @@ export type SpeakMessageInput = {
   firstMaxChars?: number
 }
 
+type StreamingControl = {
+  chunks: string[]
+  finished: boolean
+  waiters: Set<() => void>
+  playingIndex: number | null
+  notify: () => void
+}
+
 type ActiveSession = {
   key: string
   abort: AbortController
@@ -180,6 +188,22 @@ type ActiveSession = {
   audio: SpeechAudioElement | null
   cancelCurrent: ((error?: unknown) => void) | null
   stopped: boolean
+  stream?: StreamingControl
+}
+
+export type StreamingSpeechInput = {
+  key: string
+  agentId?: string
+  firstMaxChars?: number
+  nextMaxChars?: number
+}
+
+export type StreamingSpeechHandle = {
+  key: string
+  pushText: (text: string) => void
+  finish: () => void
+  cancel: () => void
+  done: Promise<void>
 }
 
 function makeAbortError() {
@@ -449,8 +473,17 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     active.urls.clear()
   }
 
+  function notifyStream(active: ActiveSession) {
+    const stream = active.stream
+    if (!stream) return
+    const waiters = [...stream.waiters]
+    stream.waiters.clear()
+    for (const wake of waiters) wake()
+  }
+
   function disposeSession(active: ActiveSession) {
     active.stopped = true
+    notifyStream(active)
     const audio = active.audio
     active.audio = null
     const cancel = active.cancelCurrent
@@ -643,12 +676,233 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     return run
   }
 
+  function speakStreamingMessage(input: StreamingSpeechInput): StreamingSpeechHandle {
+    stopSpeaking()
+    setState("autoplayNotice", null)
+    setActiveAgent(input.agentId ?? null)
+
+    const active: ActiveSession = {
+      key: input.key,
+      abort: new AbortController(),
+      urls: new Set<string>(),
+      audio: null,
+      cancelCurrent: null,
+      stopped: false,
+    }
+    const stream: StreamingControl = {
+      chunks: [],
+      finished: false,
+      waiters: new Set(),
+      playingIndex: null,
+      notify: () => {},
+    }
+    stream.notify = () => notifyStream(active)
+    active.stream = stream
+    session = active
+    setState("activeKey", input.key)
+    setState("playbackPhase", "loading")
+    setState("playbackError", null)
+
+    const isCurrent = () => session === active && !active.stopped
+    const chunkPromises = new Map<number, Promise<string>>()
+
+    const loadChunk = (index: number) => {
+      let promise = chunkPromises.get(index)
+      if (!promise) {
+        const text = stream.chunks[index] ?? ""
+        promise = deps
+          .fetchSpeechAudio({ text, agentId: input.agentId }, active.abort.signal)
+          .then((blob) => {
+            if (!isCurrent()) throw makeAbortError()
+            const url = deps.createObjectURL(blob)
+            active.urls.add(url)
+            return url
+          })
+        chunkPromises.set(index, promise)
+      }
+      return promise
+    }
+
+    const prefetchNextChunk = () => {
+      const playing = stream.playingIndex
+      if (playing === null) return
+      const nextIndex = playing + 1
+      if (nextIndex >= stream.chunks.length) return
+      loadChunk(nextIndex).catch(() => {})
+    }
+
+    const run = (async () => {
+      try {
+        let index = 0
+        while (true) {
+          if (!isCurrent()) return
+          if (index >= stream.chunks.length) {
+            if (stream.finished) break
+            await new Promise<void>((resolve) => {
+              if (!isCurrent() || stream.finished || index < stream.chunks.length) {
+                resolve()
+                return
+              }
+              stream.waiters.add(resolve)
+            })
+            if (!isCurrent()) return
+            continue
+          }
+          const url = await loadChunk(index)
+          if (!isCurrent()) return
+
+          const audio = deps.createAudio(url)
+          active.audio = audio
+          stream.playingIndex = index
+          active.cancelCurrent = null
+
+          await new Promise<void>((resolve, reject) => {
+            let settled = false
+            const settle = (error?: unknown) => {
+              if (settled) return
+              settled = true
+              active.cancelCurrent = null
+              audio.onended = null
+              audio.onerror = null
+              if (active.audio === audio) {
+                active.audio = null
+                stopLevelMeter()
+              }
+              if (error) reject(error)
+              else resolve()
+            }
+            active.cancelCurrent = (error?: unknown) => settle(error ?? makeAbortError())
+            audio.onended = () => settle()
+            audio.onerror = () => settle(new Error("Audio playback failed"))
+
+            const onStarted = () => {
+              if (!isCurrent()) return
+              setState("playbackPhase", "playing")
+              startLevelMeter(audio)
+              prefetchNextChunk()
+            }
+
+            let playResult: Promise<void> | void
+            try {
+              playResult = audio.play()
+            } catch (error) {
+              settle(error)
+              return
+            }
+            if (playResult && typeof playResult.then === "function") {
+              playResult.then(onStarted, (error) => {
+                if (!isCurrent() || isAbortError(error)) settle(makeAbortError())
+                else settle(error)
+              })
+            } else {
+              onStarted()
+            }
+          })
+
+          if (!isCurrent()) return
+          stream.playingIndex = null
+          if (active.urls.delete(url)) {
+            try {
+              deps.revokeObjectURL(url)
+            } catch {
+              // Ignore already-invalidated object URLs.
+            }
+          }
+          index++
+        }
+
+        if (isCurrent() && stream.chunks.length === 0) {
+          session = null
+          active.stopped = false
+          stopLevelMeter()
+          setActiveAgent(null)
+          setState("activeKey", null)
+          setState("playbackPhase", "idle")
+          setState("playbackError", "No speakable text")
+          releaseUrls(active)
+          return
+        }
+
+        if (isCurrent()) {
+          session = null
+          active.stopped = false
+          stopLevelMeter()
+          setActiveAgent(null)
+          setState("activeKey", null)
+          setState("playbackPhase", "idle")
+          setState("playbackError", null)
+          releaseUrls(active)
+        }
+      } catch (error) {
+        notifyStream(active)
+        if (!isCurrent() || active.stopped || isAbortError(error)) return
+        const blocked = isAutoplayNotAllowedError(error)
+        const message = blocked ? AUTO_SPEAK_BLOCKED_NOTICE : errorMessage(error)
+        session = null
+        active.stopped = true
+        active.cancelCurrent = null
+        active.audio = null
+        stopLevelMeter()
+        setActiveAgent(null)
+        try {
+          active.abort.abort()
+        } catch {
+          // Ignore already-aborted signals.
+        }
+        releaseUrls(active)
+        setState("activeKey", null)
+        setState("playbackPhase", "idle")
+        setState("playbackError", message)
+        if (blocked) setState("autoplayNotice", AUTO_SPEAK_BLOCKED_NOTICE)
+      }
+    })()
+
+    return {
+      key: input.key,
+      pushText(text: string) {
+        if (!isCurrent() || stream.finished) return
+        const cleaned = cleanTextForSpeech(text)
+        if (!cleaned) return
+        const chunkOptions =
+          stream.chunks.length === 0
+            ? {
+                firstMaxChars: input.firstMaxChars ?? 180,
+                nextMaxChars: input.nextMaxChars ?? 320,
+              }
+            : {
+                firstMaxChars: input.nextMaxChars ?? 320,
+                nextMaxChars: input.nextMaxChars ?? 320,
+              }
+        const nextChunks = splitSpeechChunks(cleaned, chunkOptions)
+        if (nextChunks.length === 0) return
+        stream.chunks.push(...nextChunks)
+        prefetchNextChunk()
+        notifyStream(active)
+      },
+      finish() {
+        if (stream.finished) return
+        stream.finished = true
+        notifyStream(active)
+      },
+      cancel() {
+        if (session === active) {
+          stopSpeaking()
+          return
+        }
+        active.abort.abort()
+        notifyStream(active)
+      },
+      done: run,
+    }
+  }
+
   return {
     state,
     activeAudioLevel: audioLevel,
     activeAgentId: activeAgent,
     ensureVoiceStatus,
     speakMessage,
+    speakStreamingMessage,
     stopSpeaking,
     setAutoSpeak,
     setAutoSend,
@@ -668,5 +922,6 @@ export const autoSend = () => voiceState.autoSend
 export const setAutoSend = voiceController.setAutoSend
 export const ensureVoiceStatus = voiceController.ensureVoiceStatus
 export const speakMessage = voiceController.speakMessage
+export const speakStreamingMessage = voiceController.speakStreamingMessage
 export const stopSpeaking = voiceController.stopSpeaking
 export const dismissAutoplayNotice = voiceController.dismissAutoplayNotice

@@ -28,9 +28,12 @@ import {
   type HuddleTranscriptEntry,
 } from "./huddle-state"
 import { createHandsFreeVoiceController, type HandsFreeNotice, type VadState } from "./huddle-vad"
-import { stripHuddleControlDirectives } from "./huddle-directives"
+import { createWrapUpPlanAutoTrigger, stripHuddleControlDirectives } from "./huddle-directives"
+import { stripOpenDocDirectives } from "./doc-client"
 import {
+  formatHuddleActionItemText,
   formatHuddleMinutesMarkdown,
+  huddleActionItemOwnerLabel,
   runChairOpening,
   runDiscoveryBeat,
   runWrapUpPlan,
@@ -46,8 +49,17 @@ import {
 import { requestVirtualTeamConsult } from "./virtual-team-state"
 import { VoiceBriefButton } from "./voice-brief-button"
 import { VoiceListenButton } from "./voice-listen-button"
-import { activeAgentId, activeAudioLevel, ensureVoiceStatus, speakMessage, stopSpeaking, voiceState } from "./voice-state"
-import { buildVoiceTranscriptionPrompt } from "./voice-client"
+import {
+  activeAgentId,
+  activeAudioLevel,
+  ensureVoiceStatus,
+  speakMessage,
+  speakStreamingMessage,
+  stopSpeaking,
+  voiceState,
+  type StreamingSpeechHandle,
+} from "./voice-state"
+import { buildVoiceTranscriptionPrompt, splitCompletedSpeechSentences } from "./voice-client"
 
 type HuddleTab = "transcript" | "actions"
 
@@ -128,6 +140,8 @@ export function TeamHuddleView() {
   let roundAbort: AbortController | null = null
   let roundGeneration = 0
   let wasOpen = false
+  const pendingSpeechStreams = new Map<string, StreamingSpeechHandle>()
+  const wrapUpPlanAutoTrigger = createWrapUpPlanAutoTrigger()
 
   const projectName = createMemo(() => {
     const project = sync().project as { name?: string; worktree?: string } | undefined
@@ -161,6 +175,8 @@ export function TeamHuddleView() {
     const abort = roundAbort
     roundAbort = null
     abort?.abort()
+    for (const handle of pendingSpeechStreams.values()) handle.cancel()
+    pendingSpeechStreams.clear()
     stopSpeaking()
     huddle.setActiveAgent(null)
     settleTileStates()
@@ -185,6 +201,7 @@ export function TeamHuddleView() {
     const open = panel.open()
     if (open && !wasOpen) {
       huddle.reset()
+      wrapUpPlanAutoTrigger.reset()
       setUi({ inputText: "", activeTab: "transcript", running: false, opening: false })
       void ensureVoiceStatus()
     }
@@ -278,7 +295,7 @@ export function TeamHuddleView() {
     return await createPlanSession(projectID)
   }
 
-  const readCompletedReply = (sessionID: string, messageID: string) => {
+  const readAssistantReply = (sessionID: string, messageID: string) => {
     const messages = sync().data.message[sessionID] ?? []
     const assistant = messages.find((message) => {
       if (message.role !== "assistant") return false
@@ -298,21 +315,28 @@ export function TeamHuddleView() {
             : ""
       return { error: reason || language.t("openbio.huddle.error.replyFailed") }
     }
-    if (!info.time?.completed) return undefined
     const parts = sync().data.part[assistant.id] ?? []
     const text = parts
       .flatMap((part) =>
-        part.type === "text" && !part.synthetic && !part.ignored && part.text.trim() ? [part.text.trim()] : [],
+        part.type === "text" && !part.synthetic && !part.ignored && part.text.trim()
+          ? [part.text.trim()]
+          : [],
       )
       .join("\n\n")
       .trim()
     if (!text) return undefined
-    return { text }
+    return { text, completed: Boolean(info.time?.completed) }
   }
 
-  const waitForAssistantReply = (sessionID: string, messageID: string, signal?: AbortSignal) =>
+  const waitForAssistantReply = (
+    sessionID: string,
+    messageID: string,
+    signal?: AbortSignal,
+    onPartialText?: (text: string) => void,
+  ) =>
     new Promise<string>((resolve, reject) => {
       let settled = false
+      let lastPartial = ""
       let timer: ReturnType<typeof setInterval> | undefined
       const cleanup = () => {
         if (timer !== undefined) clearInterval(timer)
@@ -321,12 +345,29 @@ export function TeamHuddleView() {
       }
       const check = () => {
         if (settled) return
-        const result = readCompletedReply(sessionID, messageID)
+        const result = readAssistantReply(sessionID, messageID)
         if (!result) return
+        if ("error" in result) {
+          settled = true
+          cleanup()
+          reject(new Error(result.error))
+          return
+        }
+        if (result.text !== lastPartial) {
+          lastPartial = result.text
+          try {
+            onPartialText?.(result.text)
+          } catch (error) {
+            settled = true
+            cleanup()
+            reject(error)
+            return
+          }
+        }
+        if (!result.completed) return
         settled = true
         cleanup()
-        if ("error" in result) reject(new Error(result.error))
-        else resolve(result.text)
+        resolve(result.text)
       }
       const onAbort = () => {
         if (settled) return
@@ -343,10 +384,23 @@ export function TeamHuddleView() {
       check()
     })
 
+  const huddleVariant = () => {
+    try {
+      const variants = local.model.variant?.list?.() ?? []
+      if (variants.includes("low")) return "low"
+      if (variants.includes("minimal")) return "minimal"
+    } catch {
+      // Fall back to the selected model variant when variants are unavailable.
+    }
+    return local.model.variant.current()
+  }
+
   const executeTurn = async (input: {
     specialist: VirtualTeamMember
     prompt: string
     signal?: AbortSignal
+    speechKey?: string
+    streamSpeech?: boolean
   }) => {
     const sessionID = await ensurePlanSession()
     if (input.signal?.aborted) throw createAbortError()
@@ -358,12 +412,59 @@ export function TeamHuddleView() {
       id: messageID,
       agent: input.specialist.id,
       model: { providerID: currentModel.provider.id, modelID: currentModel.id },
-      variant: local.model.variant.current(),
+      variant: huddleVariant(),
       text: input.prompt,
       legacyParts: [{ type: "text", text: input.prompt }],
     })
     if (input.signal?.aborted) throw createAbortError()
-    return await waitForAssistantReply(sessionID, messageID, input.signal)
+
+    const speechKey = input.speechKey
+    if (!input.streamSpeech || !speechKey || !huddle.state.audioEnabled) {
+      return await waitForAssistantReply(sessionID, messageID, input.signal)
+    }
+
+    const streamRef: { current: StreamingSpeechHandle | null } = { current: null }
+    let emittedSentences = 0
+    let finalized = false
+    const ensureStream = () => {
+      if (!streamRef.current) {
+        streamRef.current = speakStreamingMessage({
+          key: `huddle-stream:${speechKey}`,
+          agentId: input.specialist.id,
+          firstMaxChars: 140,
+        })
+      }
+      return streamRef.current
+    }
+    const feed = (raw: string, final = false) => {
+      if (finalized) return
+      const visible = stripHuddleControlDirectives(stripOpenDocDirectives(raw ?? ""))
+      const { sentences, remainder } = splitCompletedSpeechSentences(visible)
+      for (let index = emittedSentences; index < sentences.length; index++) {
+        ensureStream().pushText(sentences[index]!)
+      }
+      emittedSentences = sentences.length
+      if (!final) return
+      finalized = true
+      const tail = remainder.trim()
+      if (tail) ensureStream().pushText(tail)
+      if (streamRef.current) {
+        streamRef.current.finish()
+        pendingSpeechStreams.set(speechKey, streamRef.current)
+      }
+    }
+
+    try {
+      const reply = await waitForAssistantReply(sessionID, messageID, input.signal, (partial) => {
+        feed(partial, false)
+      })
+      feed(reply, true)
+      return reply
+    } catch (error) {
+      finalized = true
+      streamRef.current?.cancel()
+      throw error
+    }
   }
 
   const tileIds = () => ["director" as VirtualTeamId, ...huddle.state.roster]
@@ -384,15 +485,25 @@ export function TeamHuddleView() {
     )
   }
 
-  const speakTurn = ({
+  const speakTurn = async ({
     specialist,
     entry,
     text,
+    speechKey,
   }: {
     specialist: VirtualTeamMember
     entry: HuddleTranscriptEntry
     text: string
-  }) => speakMessage({ key: entry.id, agentId: specialist.id, text, firstMaxChars: 140 })
+    speechKey?: string
+  }) => {
+    const pending = speechKey ? pendingSpeechStreams.get(speechKey) : undefined
+    if (speechKey) pendingSpeechStreams.delete(speechKey)
+    if (pending) {
+      await pending.done
+      return
+    }
+    await speakMessage({ key: entry.id, agentId: specialist.id, text, firstMaxChars: 140 })
+  }
 
   const handleEntry = (entry: HuddleTranscriptEntry) => {
     const clean = entry.role === "specialist"
@@ -458,6 +569,15 @@ export function TeamHuddleView() {
     if (panel.open()) huddle.setStatus("active")
     setUi({ running: false, opening: false })
     inputRef?.focus()
+    const triggerAutoWrapUp =
+      result.wrapUpPlanRequested &&
+      !result.cancelled &&
+      wrapUpPlanAutoTrigger.claim(result.entries[0]?.id ?? `opening:${huddle.state.topic}`)
+    if (triggerAutoWrapUp && panel.open()) {
+      queueMicrotask(() => {
+        if (panel.open()) void wrapUpAndBuildPlan()
+      })
+    }
   }
 
   const submitQuestion = async (rawMessage: string) => {
@@ -540,6 +660,15 @@ export function TeamHuddleView() {
     settleTileStates()
     if (panel.open()) huddle.setStatus("active")
     setUi("running", false)
+    const triggerAutoWrapUp =
+      result.wrapUpPlanRequested &&
+      !result.cancelled &&
+      wrapUpPlanAutoTrigger.claim(userEntry.id)
+    if (triggerAutoWrapUp && panel.open()) {
+      queueMicrotask(() => {
+        if (panel.open()) void wrapUpAndBuildPlan()
+      })
+    }
     return true
   }
 
@@ -1275,10 +1404,7 @@ export function TeamHuddleView() {
                                     <div class="min-w-0 flex-1">
                                       <div class="openbio-huddle-action-identity">
                                         <span class="openbio-huddle-action-name">
-                                          {member?.name ?? item.specialistName}
-                                        </span>
-                                        <span class="openbio-huddle-action-role">
-                                          {member?.title ?? item.agentId}
+                                          {huddleActionItemOwnerLabel(item)}
                                         </span>
                                         <span
                                           class="openbio-action-priority"
@@ -1293,8 +1419,9 @@ export function TeamHuddleView() {
                                           )}
                                         </span>
                                       </div>
-                                      <div class="openbio-huddle-action-title">{item.title}</div>
-                                      <div class="openbio-huddle-action-detail">{item.detail}</div>
+                                      <div class="openbio-huddle-action-title">
+                                        {formatHuddleActionItemText(item)}
+                                      </div>
                                     </div>
                                   </div>
                                   <div class="openbio-huddle-action-actions">

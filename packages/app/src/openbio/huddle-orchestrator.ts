@@ -1,5 +1,13 @@
 import { parseSpecialistActionItems, type SpecialistActionItem } from "./meeting-minutes"
-import { dedupeHuddleTextItems, detectMeetingResponder, parseHuddleDirectives } from "./huddle-directives"
+import {
+  dedupeHuddleTextItems,
+  detectMeetingResponder,
+  normalizeHuddleTextKey,
+  parseHuddleDirectives,
+  stripHuddleControlDirectives,
+  stripWrapUpPlanMarker,
+} from "./huddle-directives"
+import { stripOpenDocDirectives } from "./doc-client"
 import {
   extractHuddleActionItems,
   isMockAgencyMode,
@@ -384,6 +392,7 @@ export type ChairDirective = {
   decisions: string[]
   actions: string[]
   readyForWrapup: boolean
+  wrapUpPlanRequested: boolean
 }
 
 export type BuildChairOpeningPromptInput = {
@@ -509,13 +518,19 @@ export function buildChairRoutingPrompt(input: BuildChairRoutingPromptInput): st
     `Choose strictly AT MOST ONE specialist to hold the floor next using a single trailing line: NEXT_SPEAKER: <single_id> or NEXT_SPEAKER: none. Prefer the specialist whose domain fits what the user just said or who has not had a chance to dig into their discipline yet. Valid IDs: [${validSpeakers.join(", ") || "none"}].`,
   )
   lines.push(
+    "Follow a calm, structured discovery rhythm across the call: gather 3–5 focused qualifying questions covering goal/context, current data/status, key constraint, and immediate deliverable — without rushing the user or drifting endlessly. Keep spoken turns tight: 1–2 crisp sentences.",
+  )
+  lines.push(
     "Once the core picture is clear for a practical first draft — typically after 4–7 natural turns, or sooner if the user signals they are ready — set `NEXT_SPEAKER: none` and `READY_FOR_WRAPUP: true`, and ask warmly: \"I think we've covered a lot of solid ground for a first draft — do you feel we've covered everything for now so we can put together the written actions for your review, or is there anything else you want to dig into first?\"",
+  )
+  lines.push(
+    "When the user explicitly confirms they are ready to wrap up and generate the written action plan or deliverable (for example: \"I'm good for now\", \"go ahead make an action plan\", \"yes, put together the written plan\"), append the hidden marker `[[WRAP_UP_PLAN]]` on its own trailing line so OpenBio can automatically generate the written plan. Never emit `[[WRAP_UP_PLAN]]` before that explicit confirmation.",
   )
   lines.push(
     "If not ready to wrap up and no specialist is needed next, use `NEXT_SPEAKER: none` and one brief natural follow-up so the user can keep going. Never stack multiple questions into one turn.",
   )
   lines.push(
-    "Put all control lines (FACT, OPEN, NEXT_SPEAKER, KEEP_SILENT, CHAIR_SPEAK, READY_FOR_WRAPUP) on separate trailing lines after your spoken sentence — they are stripped before display and speech.",
+    "Put all control lines (FACT, OPEN, NEXT_SPEAKER, KEEP_SILENT, CHAIR_SPEAK, READY_FOR_WRAPUP, WRAP_UP_PLAN) on separate trailing lines after your spoken sentence — they are stripped before display and speech.",
   )
   return formatHuddlePromptEnvelope(
     {
@@ -547,6 +562,7 @@ export function parseChairDirective(
     decisions: parsed.decisions,
     actions: parsed.actions,
     readyForWrapup: parsed.readyForWrapup,
+    wrapUpPlanRequested: parsed.wrapUpPlanRequested,
   }
 }
 
@@ -595,7 +611,7 @@ export function buildDiscoverySpecialistPrompt(input: BuildDiscoverySpecialistPr
     "You are a warm, curious, knowledgeable senior peer — an experienced CRO, CDMO, or regulatory specialist. You are not an interrogator, not a subordinate, and not lecturing.",
   )
   lines.push(
-    "Speak in 1–2 short, natural spoken sentences total (max ~45 words). Directly respond to what the user just said or asked — if they asked you a question, answer it crisply and naturally — then ask at most ONE single, clear, conversational follow-up question to dig one layer deeper in your specialty. Never stack 2–3 questions into one turn and never use scripted labels or interview phrasing.",
+    "Speak in 1–2 short, natural spoken sentences total (max ~45 words). Keep live Team Meeting spoken turns tight: 1–2 crisp sentences. Directly respond to what the user just said or asked — if they asked you a question, answer it crisply and naturally — then ask at most ONE single, clear, conversational follow-up question to dig one layer deeper in your specialty. Never stack 2–3 questions into one turn and never use scripted labels or interview phrasing.",
   )
   lines.push(
     "Do NOT dump a full plan, bullet list, or multi-sentence essay during the call. Then stop cleanly so the floor returns straight to the user for a natural back-and-forth.",
@@ -690,6 +706,8 @@ export type HuddleTurnExecution = {
   isWrapUp: boolean
   index: number
   signal?: AbortSignal
+  speechKey?: string
+  streamSpeech?: boolean
 }
 
 export type HuddleSpeakTurnInput = {
@@ -698,7 +716,10 @@ export type HuddleSpeakTurnInput = {
   text: string
   isWrapUp: boolean
   signal?: AbortSignal
+  speechKey?: string
 }
+
+let huddleTurnSpeechCounter = 0
 
 export type RunHuddleRoundInput = {
   topic: string
@@ -895,6 +916,7 @@ type SpeakerLlmResult =
 type SpeakerLlmHandle = {
   promise: Promise<SpeakerLlmResult>
   abort: () => void
+  speechKey: string
 }
 
 function launchSpeakerLlm(
@@ -904,9 +926,11 @@ function launchSpeakerLlm(
     prompt: string
     isWrapUp: boolean
     index: number
+    streamSpeech?: boolean
   },
 ): SpeakerLlmHandle {
   const controller = new AbortController()
+  const speechKey = `huddle-turn-speech-${++huddleTurnSpeechCounter}`
   const parentSignal = ctx.signal
   const onParentAbort = () => controller.abort()
   if (parentSignal) {
@@ -922,6 +946,8 @@ function launchSpeakerLlm(
         isWrapUp: input.isWrapUp,
         index: input.index,
         signal: controller.signal,
+        speechKey,
+        streamSpeech: input.streamSpeech === true,
       })
       if (controller.signal.aborted || parentSignal?.aborted) return { kind: "cancelled" }
       return { kind: "ok", rawText: (reply ?? "").trim() }
@@ -936,6 +962,7 @@ function launchSpeakerLlm(
   })()
   return {
     promise,
+    speechKey,
     abort: () => {
       controller.abort()
       detach()
@@ -1021,6 +1048,7 @@ export type RunChairOpeningResult = {
   directive: ChairDirective
   nextSpeaker: VirtualTeamId | null
   actionItems: SpecialistActionItem[]
+  wrapUpPlanRequested: boolean
   error?: string
 }
 
@@ -1038,6 +1066,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
     decisions: [],
     actions: [],
     readyForWrapup: false,
+    wrapUpPlanRequested: false,
   }
   if (!validation.ok) {
     input.onError?.(validation.error)
@@ -1047,6 +1076,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
       directive: emptyDirective,
       nextSpeaker: null,
       actionItems: [],
+      wrapUpPlanRequested: false,
       error: validation.error,
     }
   }
@@ -1071,6 +1101,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
   let directive = emptyDirective
   let cancelled = false
   let failure: string | undefined
+  let wrapUpPlanRequested = false
 
   const finish = (): RunChairOpeningResult => {
     input.onActiveAgent?.(null)
@@ -1080,6 +1111,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
       directive,
       nextSpeaker: directive.nextSpeaker,
       actionItems,
+      wrapUpPlanRequested,
       ...(failure ? { error: failure } : {}),
     }
   }
@@ -1097,6 +1129,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
     }),
     isWrapUp: false,
     index: 0,
+    streamSpeech: true,
   })
   const directorResult = await directorHandle.promise
   if (directorResult.kind === "cancelled" || input.signal?.aborted) {
@@ -1112,6 +1145,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
   }
 
   directive = parseChairDirective(directorResult.rawText, specialists)
+  if (directive.wrapUpPlanRequested) wrapUpPlanRequested = true
   const directorText = directive.text || "Let's open the call and hear what you're working on."
   input.onDirective?.(directive)
   const directorEntry: HuddleTranscriptEntry = {
@@ -1152,6 +1186,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
         prompt,
         isWrapUp: false,
         index: 1,
+        streamSpeech: false,
       }),
     }
   }
@@ -1165,6 +1200,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
         text: directorText,
         isWrapUp: false,
         signal: input.signal,
+        speechKey: directorHandle.speechKey,
       })
     } catch (error) {
       prefetched?.handle.abort()
@@ -1203,6 +1239,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
       return finish()
     }
     const specialistDirective = parseChairDirective(specialistResult.rawText, specialists)
+    if (specialistDirective.wrapUpPlanRequested) wrapUpPlanRequested = true
     const specialistText = specialistDirective.text
     if (!specialistText) {
       failure = `${prefetched.member.name} returned an empty reply.`
@@ -1238,6 +1275,7 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
           text: specialistText,
           isWrapUp: false,
           signal: input.signal,
+          speechKey: prefetched.handle.speechKey,
         })
       } catch (error) {
         if (isAbortLike(error, input.signal)) {
@@ -1294,6 +1332,7 @@ export type RunDiscoveryBeatResult = {
   facts: string[]
   openQuestions: string[]
   readyForWrapup: boolean
+  wrapUpPlanRequested: boolean
   actionItems: SpecialistActionItem[]
   error?: string
 }
@@ -1314,6 +1353,7 @@ export async function runDiscoveryBeat(
     decisions: [],
     actions: [],
     readyForWrapup: false,
+    wrapUpPlanRequested: false,
   }
   const priorFacts = [...(input.discoveredFacts ?? [])]
   const priorOpen = [...(input.openQuestions ?? [])]
@@ -1327,6 +1367,7 @@ export async function runDiscoveryBeat(
       facts: priorFacts,
       openQuestions: priorOpen,
       readyForWrapup: false,
+      wrapUpPlanRequested: false,
       actionItems: [],
       error: validation.error,
     }
@@ -1357,6 +1398,7 @@ export async function runDiscoveryBeat(
   let openQuestions = [...priorOpen]
   let lastNextSpeaker: VirtualTeamId | null = null
   let readyForWrapup = false
+  let wrapUpPlanRequested = false
   let cancelled = false
   let failure: string | undefined
 
@@ -1370,6 +1412,7 @@ export async function runDiscoveryBeat(
       facts,
       openQuestions,
       readyForWrapup,
+      wrapUpPlanRequested,
       actionItems,
       ...(failure ? { error: failure } : {}),
     }
@@ -1437,6 +1480,7 @@ export async function runDiscoveryBeat(
       prompt: initialPrompt,
       isWrapUp: false,
       index: 0,
+      streamSpeech: true,
     }),
   }
   const visited = new Set<VirtualTeamId>()
@@ -1462,6 +1506,7 @@ export async function runDiscoveryBeat(
     }
 
     const parsed = parseChairDirective(llmResult.rawText, specialists)
+    if (parsed.wrapUpPlanRequested) wrapUpPlanRequested = true
     if (!hasDirective || isChair) {
       directive = parsed
       hasDirective = true
@@ -1555,6 +1600,7 @@ export async function runDiscoveryBeat(
             prompt,
             isWrapUp: false,
             index,
+            streamSpeech: false,
           }),
         }
       }
@@ -1569,6 +1615,7 @@ export async function runDiscoveryBeat(
           text: visibleText,
           isWrapUp: activeTurn.isWrapUp,
           signal: input.signal,
+          speechKey: activeTurn.handle.speechKey,
         })
       } catch (error) {
         abortQueued(prefetched)
@@ -1725,6 +1772,7 @@ export async function runWrapUpPlan(input: RunWrapUpPlanInput): Promise<RunWrapU
         text,
         isWrapUp: true,
         signal: input.signal,
+        speechKey: handle.speechKey,
       })
     } catch (error) {
       if (isAbortLike(error, input.signal)) {
@@ -1794,18 +1842,72 @@ function extractWrapUpSection(plan: string, matcher: RegExp) {
   return found.lines.join("\n").trim()
 }
 
+function escapeHuddleRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+function humanizeHuddleSpecialistIds(value: string): string {
+  let text = value
+  const members = [...VIRTUAL_TEAM_MEMBERS].sort((a, b) => b.id.length - a.id.length)
+  for (const member of members) {
+    const pattern = new RegExp(
+      `(?<![A-Za-z0-9_-])${escapeHuddleRegex(member.id)}(?![A-Za-z0-9_-])`,
+      "gi",
+    )
+    text = text.replace(pattern, `${member.name} (${member.title})`)
+  }
+  return text
+}
+
+function cleanHuddleMinutesText(value: string | undefined): string {
+  if (!value) return ""
+  const cleaned = stripHuddleControlDirectives(
+    stripWrapUpPlanMarker(stripOpenDocDirectives(value)),
+  )
+  return humanizeHuddleSpecialistIds(cleaned)
+    .replace(/[ \t]{2,}/g, " ")
+    .trim()
+}
+
+function nearDuplicateActionText(title: string, detail: string): boolean {
+  const titleKey = normalizeHuddleTextKey(title)
+  const detailKey = normalizeHuddleTextKey(detail)
+  if (!detailKey || !titleKey) return true
+  if (titleKey === detailKey) return true
+  const shorter = titleKey.length <= detailKey.length ? titleKey : detailKey
+  const longer = titleKey.length <= detailKey.length ? detailKey : titleKey
+  if (shorter.length < 16) return false
+  return longer.includes(shorter) && shorter.length / longer.length >= 0.8
+}
+
+export function huddleActionItemOwnerLabel(item: SpecialistActionItem): string {
+  const member = getVirtualTeamMember(item.agentId)
+  if (member) return `${member.name} (${member.title})`
+  return cleanHuddleMinutesText(item.specialistName) || "Specialist"
+}
+
+export function formatHuddleActionItemText(item: SpecialistActionItem): string {
+  const title = cleanHuddleMinutesText(item.title)
+  const detail = cleanHuddleMinutesText(item.detail)
+  if (!title) return detail
+  if (!detail || nearDuplicateActionText(title, detail)) return title
+  return `${title} — ${detail}`
+}
+
 export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): string {
-  const topic = singleLine(input.topic, "Team Meeting")
-  const agenda = singleLine(input.agenda ?? "")
+  const topic = singleLine(cleanHuddleMinutesText(input.topic), "Team Meeting")
+  const agenda = singleLine(cleanHuddleMinutesText(input.agenda ?? ""))
   const participants = input.participants
     .map((id) => {
       const member = getVirtualTeamMember(id)
-      return member ? `${member.name} · ${member.title} (${member.id})` : singleLine(String(id))
+      return member
+        ? `${member.name} (${member.title})`
+        : cleanHuddleMinutesText(String(id)) || "Participant"
     })
     .join(", ")
-  const facts = dedupeHuddleTextItems(input.discoveredFacts ?? [])
-  const openQuestions = dedupeHuddleTextItems(input.openQuestions ?? [])
-  const wrapUpPlan = (input.wrapUpPlan ?? "").trim()
+  const facts = dedupeHuddleTextItems((input.discoveredFacts ?? []).map(cleanHuddleMinutesText))
+  const openQuestions = dedupeHuddleTextItems((input.openQuestions ?? []).map(cleanHuddleMinutesText))
+  const wrapUpPlan = cleanHuddleMinutesText(input.wrapUpPlan ?? "")
   const lines: string[] = [
     `# Team Meeting Minutes — ${topic}`,
     "",
@@ -1826,13 +1928,13 @@ export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): st
       const speaker =
         entry.role === "specialist" && entry.agentId
           ? member
-            ? `${member.name} · ${member.title} (${member.id})`
-            : `${entry.speakerName} (${entry.agentId})`
-          : entry.speakerName || "You"
+            ? `${member.name} (${member.title})`
+            : cleanHuddleMinutesText(entry.speakerName) || "Specialist"
+          : cleanHuddleMinutesText(entry.speakerName) || "You"
       lines.push(
         `### ${formatHuddleTimestamp(entry.timestamp)} — ${speaker}`,
         "",
-        entry.text.trim() || "—",
+        cleanHuddleMinutesText(entry.text) || "—",
         "",
       )
     }
@@ -1868,7 +1970,9 @@ export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): st
     lines.push(gapMode ? "_No agency gaps recorded._" : "_No action items recorded._")
   } else {
     for (const item of items) {
-      lines.push(`- **[${item.agentId} | ${item.priority}]** ${item.title} — ${item.detail}`)
+      lines.push(
+        `- **${huddleActionItemOwnerLabel(item)} | ${item.priority}** ${formatHuddleActionItemText(item)}`,
+      )
     }
   }
   if (wrapUpPlan) {

@@ -7,6 +7,8 @@ export type VadConfig = {
   speechThreshold: number
   minSpeechMs: number
   silenceMs: number
+  shortSpeechThresholdMs: number
+  shortSpeechSilenceMs: number
   maxUtteranceMs: number
 }
 
@@ -14,6 +16,8 @@ export const DEFAULT_VAD_CONFIG: VadConfig = {
   speechThreshold: 0.025,
   minSpeechMs: 400,
   silenceMs: 1500,
+  shortSpeechThresholdMs: 1200,
+  shortSpeechSilenceMs: 2200,
   maxUtteranceMs: 45000,
 }
 
@@ -144,7 +148,9 @@ export function createVadDetector(
       return events
     }
 
-    if (!isSpeech && lastSpeechAt !== null && timestamp - lastSpeechAt >= config.silenceMs) {
+    const effectiveSilenceMs =
+      speechMs < config.shortSpeechThresholdMs ? config.shortSpeechSilenceMs : config.silenceMs
+    if (!isSpeech && lastSpeechAt !== null && timestamp - lastSpeechAt >= effectiveSilenceMs) {
       finishCapture(events, "silence", timestamp)
       return events
     }

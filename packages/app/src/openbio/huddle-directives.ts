@@ -33,12 +33,46 @@ const MARKER_BODY = `(?:[-*•]\\s*)?\\*{0,2}\\s*(${DIRECTIVE_KEY_PATTERN})\\s*\
 const DIRECTIVE_MARKER_RE = new RegExp(`(^|[^A-Za-z0-9_-])(${MARKER_BODY})`, "gi")
 const ANY_DIRECTIVE_RE = new RegExp(MARKER_BODY, "gi")
 
+export const WRAP_UP_PLAN_MARKER = "[[WRAP_UP_PLAN]]"
+const WRAP_UP_PLAN_RE = /\[\[\s*WRAP_UP_PLAN\s*\]\]/gi
+
+export function hasWrapUpPlanMarker(text: string): boolean {
+  if (!text) return false
+  WRAP_UP_PLAN_RE.lastIndex = 0
+  return WRAP_UP_PLAN_RE.test(text)
+}
+
+export function stripWrapUpPlanMarker(text: string): string {
+  if (!text) return ""
+  return text.replace(WRAP_UP_PLAN_RE, " ")
+}
+
+export function createWrapUpPlanAutoTrigger() {
+  const fired = new Set<string>()
+  return {
+    claim(turnId: string): boolean {
+      const key = turnId.trim()
+      if (!key || fired.has(key)) return false
+      fired.add(key)
+      return true
+    },
+    reset(turnId?: string) {
+      if (turnId) {
+        fired.delete(turnId)
+        return
+      }
+      fired.clear()
+    },
+  }
+}
+
 export type ParsedHuddleDirectives = {
   text: string
   nextSpeaker: VirtualTeamId | null
   nextSpeakerExplicit: boolean
   keepSilent: boolean
   readyForWrapup: boolean
+  wrapUpPlanRequested: boolean
   facts: string[]
   openQuestions: string[]
   decisions: string[]
@@ -46,7 +80,7 @@ export type ParsedHuddleDirectives = {
 }
 
 function cleanValue(raw: string) {
-  return raw
+  return stripWrapUpPlanMarker(raw)
     .replace(/\*\*/g, "")
     .replace(/^["'`]+|["'`]+$/g, "")
     .replace(/\s+/g, " ")
@@ -107,6 +141,7 @@ export function parseHuddleDirectives(
   let nextSpeakerExplicit = false
   let readyForWrapup = false
   let keepSilent = false
+  const wrapUpPlanRequested = hasWrapUpPlanMarker(rawText ?? "")
 
   for (const line of (rawText ?? "").replace(/\r\n?/g, "\n").split("\n")) {
     const markerStart = findDirectiveStart(line)
@@ -158,14 +193,16 @@ export function parseHuddleDirectives(
   }
 
   return {
-    text: visibleLines
-      .join("\n")
+    text: stripWrapUpPlanMarker(visibleLines.join("\n"))
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/[ \t]{2,}/g, " ")
       .replace(/\n{3,}/g, "\n\n")
       .trim(),
     nextSpeaker: readyForWrapup ? null : (speakers[0] ?? null),
     nextSpeakerExplicit,
     keepSilent,
     readyForWrapup,
+    wrapUpPlanRequested,
     facts,
     openQuestions,
     decisions,

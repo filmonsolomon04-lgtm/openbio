@@ -12,6 +12,8 @@ describe("evaluateVadLevel", () => {
       speechThreshold: 0.025,
       minSpeechMs: 400,
       silenceMs: 1500,
+      shortSpeechThresholdMs: 1200,
+      shortSpeechSilenceMs: 2200,
       maxUtteranceMs: 45000,
     })
     expect(evaluateVadLevel(0)).toEqual({ level: 0, isSpeech: false })
@@ -52,35 +54,47 @@ describe("createVadDetector", () => {
     detector.processLevel(0.2, 100)
     detector.processLevel(0.01, 200)
 
-    // 1500 ms after the last speech frame at 100 ms, the brief 200 ms spike is discarded.
-    const discarded = detector.processLevel(0, 1600)
+    // A very short utterance uses the forgiving 2200 ms silence window before discard.
+    expect(detector.processLevel(0, 1600)).toEqual([])
+    const discarded = detector.processLevel(0, 2300)
     expect(discarded).toEqual([
-      { type: "discardCapture", reason: "too-short", speechMs: 200, durationMs: 1600 },
+      { type: "discardCapture", reason: "too-short", speechMs: 200, durationMs: 2300 },
     ])
     expect(detector.getState()).toBe("listening")
     expect(events.map((event) => event.type)).toEqual(["startCapture", "discardCapture"])
 
     // A second valid utterance still works after a discarded noise spike.
-    expect(detector.processLevel(0.2, 2000).map((event) => event.type)).toEqual(["startCapture"])
+    expect(detector.processLevel(0.2, 3000).map((event) => event.type)).toEqual(["startCapture"])
     expect(detector.getState()).toBe("hearing")
   })
 
-  test("commits valid speech after 1500 ms of silence", () => {
+  test("uses adaptive silence: short pauses wait ~2.2s while full sentences commit at ~1.5s", () => {
+    const shortEvents: VadEvent[] = []
+    const shortDetector = createVadDetector({}, (event) => shortEvents.push(event))
+    shortDetector.startListening()
+    expect(shortDetector.processLevel(0.2, 0).map((event) => event.type)).toEqual(["startCapture"])
+    shortDetector.processLevel(0.2, 300)
+    expect(shortDetector.processLevel(0.01, 500)).toEqual([])
+    expect(shortDetector.processLevel(0.01, 2400)).toEqual([])
+    expect(shortDetector.getState()).toBe("hearing")
+    const shortCommitted = shortDetector.processLevel(0, 2500)
+    expect(shortCommitted).toEqual([
+      { type: "commitCapture", reason: "silence", speechMs: 500, durationMs: 2500 },
+    ])
+    expect(shortDetector.getState()).toBe("transcribing")
+    expect(shortEvents.map((event) => event.type)).toEqual(["startCapture", "commitCapture"])
+
     const events: VadEvent[] = []
     const detector = createVadDetector({}, (event) => events.push(event))
     detector.startListening()
-
     expect(detector.processLevel(0.2, 0).map((event) => event.type)).toEqual(["startCapture"])
-    detector.processLevel(0.2, 200)
-    detector.processLevel(0.2, 400)
-    detector.processLevel(0.2, 500)
-    expect(detector.processLevel(0.01, 600)).toEqual([])
-    expect(detector.processLevel(0.01, 1000)).toEqual([])
+    for (let time = 200; time <= 1200; time += 200) detector.processLevel(0.2, time)
+    expect(detector.processLevel(0.01, 1300)).toEqual([])
+    expect(detector.processLevel(0.01, 2000)).toEqual([])
     expect(detector.getState()).toBe("hearing")
-
-    const committed = detector.processLevel(0, 2000)
+    const committed = detector.processLevel(0, 2700)
     expect(committed).toEqual([
-      { type: "commitCapture", reason: "silence", speechMs: 600, durationMs: 2000 },
+      { type: "commitCapture", reason: "silence", speechMs: 1300, durationMs: 2700 },
     ])
     expect(detector.getState()).toBe("transcribing")
     expect(events.map((event) => event.type)).toEqual(["startCapture", "commitCapture"])
@@ -145,7 +159,12 @@ describe("createVadDetector", () => {
   })
 
   test("supports custom thresholds and ignores levels while off or transcribing", () => {
-    const detector = createVadDetector({ speechThreshold: 0.1, minSpeechMs: 200, silenceMs: 500 })
+    const detector = createVadDetector({
+      speechThreshold: 0.1,
+      minSpeechMs: 200,
+      silenceMs: 500,
+      shortSpeechThresholdMs: 0,
+    })
     expect(detector.processLevel(0.5, 0)).toEqual([])
     detector.startListening()
     expect(detector.processLevel(0.08, 0)).toEqual([])
