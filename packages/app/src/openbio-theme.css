@@ -2465,7 +2465,8 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
   margin: 2px 0 6px;
 }
 
-.openbio-voice-autospeak-wrap {
+.openbio-voice-autospeak-wrap,
+.openbio-voice-autosend-wrap {
   display: inline-flex;
   max-width: 100%;
   align-items: center;
@@ -5918,6 +5919,11 @@ html[data-color-scheme] [data-component="openbio-composer"] [data-action="prompt
 .openbio-audit-search {
   flex: 1 1 190px;
 }
+
+.openbio-audit-document-filter {
+  max-width: 230px;
+}
+
 
 .openbio-audit-action-btn {
   display: inline-flex;

@@ -316,7 +316,7 @@ test.describe("OpenBio Stage 4 Team Meeting CRO-call flywheel", () => {
       expect(specialistPrompt).not.toContain("qualifying question")
 
       // Natural user ↔ specialist back-and-forth: Elena stays silent with KEEP_SILENT.
-      await input.fill("We had a Type C meeting last year and are considering an overall survival endpoint.")
+      await input.fill("We had a Type C meeting last year and are considering an overall survival target.")
       await huddleView.locator('[data-testid="openbio-huddle-send-btn"]').click()
       await expect(caption).toContainText("should we pre-specify a sensitivity analysis")
       await expect(huddleView.locator('[data-testid="openbio-huddle-send-btn"]')).toBeVisible({

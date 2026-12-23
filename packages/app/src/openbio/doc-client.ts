@@ -272,6 +272,19 @@ const OPEN_DOC_DIRECTIVE_RE = /\[\[\s*OPEN_DOC\s*:\s*([^\]\r\n]*?)\s*\]\]/gi
 const OPEN_DOC_STRIP_RE = /\[\[\s*OPEN_DOC\s*:[^\]\r\n]*?\]\]/gi
 export const READY_FOR_AGENT_MARKER = "[[READY_FOR_AGENT]]"
 const READY_FOR_AGENT_RE = /\[\[\s*READY_FOR_AGENT\s*\]\]/gi
+export const OPEN_AUDIT_MARKER = "[[OPEN_AUDIT]]"
+const OPEN_AUDIT_RE = /\[\[\s*OPEN_AUDIT\s*\]\]/gi
+
+export function hasOpenAuditMarker(text: string): boolean {
+  if (!text) return false
+  OPEN_AUDIT_RE.lastIndex = 0
+  return OPEN_AUDIT_RE.test(text)
+}
+
+export function stripOpenAuditMarker(text: string): string {
+  if (!text) return ""
+  return text.replace(OPEN_AUDIT_RE, "")
+}
 
 export function hasReadyForAgentMarker(text: string): boolean {
   if (!text) return false
@@ -322,7 +335,7 @@ export function extractOpenDocDirectives(text: string): string[] {
 export function stripOpenDocDirectives(text: string): string {
   if (!text) return ""
   const docContext = parseDocContextMessage(text)
-  if (docContext) return stripReadyForAgentMarker(docContext.userText).trim()
+  if (docContext) return stripOpenAuditMarker(stripReadyForAgentMarker(docContext.userText)).trim()
   let working = text
   const header = working.match(OPENBIO_DOC_CONTEXT_HEADER_RE)
   if (header && header.index !== undefined) {
@@ -337,7 +350,10 @@ export function stripOpenDocDirectives(text: string): string {
       working = working.slice(0, header.index) + user
     }
   }
-  const stripped = working.replace(OPEN_DOC_STRIP_RE, "").replace(READY_FOR_AGENT_RE, "")
+  const stripped = working
+    .replace(OPEN_DOC_STRIP_RE, "")
+    .replace(READY_FOR_AGENT_RE, "")
+    .replace(OPEN_AUDIT_RE, "")
   return stripped
     .replace(/[ \t]+\n/g, "\n")
     .replace(/[ \t]{2,}/g, " ")

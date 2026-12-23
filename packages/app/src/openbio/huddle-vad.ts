@@ -200,6 +200,7 @@ export type HandsFreeNotice = "mic-denied" | "mic-unsupported" | "mic-error" | "
 export type HandsFreeVoiceOptions = {
   onAutoSendTranscript: (text: string) => void | Promise<void>
   config?: Partial<VadConfig>
+  prompt?: () => string | undefined
 }
 
 export type HandsFreeVoiceController = {
@@ -377,7 +378,9 @@ export function createHandsFreeVoiceController(options: HandsFreeVoiceOptions): 
     transcribeAbort = abort
     try {
       const filename = `huddle-voice.${extensionForBlob(blob, capture.mimeType)}`
-      const result = await transcribeAudioBlob(blob, filename, abort.signal)
+      const result = await transcribeAudioBlob(blob, filename, abort.signal, {
+        prompt: options.prompt?.(),
+      })
       if (stopped || abort.signal.aborted) return
       const text = (result.text ?? "").trim()
       if (detector.getState() === "transcribing") {

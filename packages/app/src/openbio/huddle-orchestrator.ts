@@ -1,5 +1,5 @@
 import { parseSpecialistActionItems, type SpecialistActionItem } from "./meeting-minutes"
-import { detectDirectAddressee, parseHuddleDirectives } from "./huddle-directives"
+import { dedupeHuddleTextItems, detectMeetingResponder, parseHuddleDirectives } from "./huddle-directives"
 import {
   extractHuddleActionItems,
   isMockAgencyMode,
@@ -599,6 +599,9 @@ export function buildDiscoverySpecialistPrompt(input: BuildDiscoverySpecialistPr
   )
   lines.push(
     "Do NOT dump a full plan, bullet list, or multi-sentence essay during the call. Then stop cleanly so the floor returns straight to the user for a natural back-and-forth.",
+  )
+  lines.push(
+    "If asked for external literature, congress abstracts, or live web/library research during the call, do not promise to pull it mid-call; instead emit a trailing line `ACTION: <specific literature or abstract request>` so it lands under Specialist Action Items for post-call execution.",
   )
   return formatHuddlePromptEnvelope(
     {
@@ -1385,7 +1388,7 @@ export async function runDiscoveryBeat(
     turn?.handle.abort()
   }
 
-  const direct = detectDirectAddressee(input.userMessage, ["director", ...specialists.map((m) => m.id)])
+  const direct = detectMeetingResponder(input.userMessage, ["director", ...specialists.map((m) => m.id)])
   const directSpecialist =
     direct && direct !== "director"
       ? specialists.find((member) => member.id === direct)
@@ -1800,8 +1803,8 @@ export function formatHuddleMinutesMarkdown(input: FormatHuddleMinutesInput): st
       return member ? `${member.name} · ${member.title} (${member.id})` : singleLine(String(id))
     })
     .join(", ")
-  const facts = (input.discoveredFacts ?? []).map((fact) => fact.trim()).filter(Boolean)
-  const openQuestions = (input.openQuestions ?? []).map((question) => question.trim()).filter(Boolean)
+  const facts = dedupeHuddleTextItems(input.discoveredFacts ?? [])
+  const openQuestions = dedupeHuddleTextItems(input.openQuestions ?? [])
   const wrapUpPlan = (input.wrapUpPlan ?? "").trim()
   const lines: string[] = [
     `# Team Meeting Minutes — ${topic}`,

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DocServiceError } from "../doc/doc-service";
 import {
+  captureAuditSnapshot,
   computeEntryHash,
   listAuditEntries,
   recordAuditEntry,
@@ -232,6 +233,95 @@ describe("audit ledger", () => {
     });
   });
 
+  test("deduplicates multiple assistant messages from the same turn by turnId", () => {
+    const workspace = makeTempDir("openbio-audit-turn-ws-");
+    const storeDir = makeTempDir("openbio-audit-turn-store-");
+    fs.writeFileSync(path.join(workspace, "note.md"), "updated\n");
+    const first = recordAuditEntry(
+      {
+        directory: workspace,
+        sessionId: "ses_turn",
+        messageId: "msg_turn_step_1",
+        turnId: "msg_turn_user",
+        reasonForChange: "Single turn edit",
+        changes: [{ file: "note.md", before: "old", after: "new", diff: "-old\n+new" }],
+      },
+      { storeDir },
+    );
+    const second = recordAuditEntry(
+      {
+        directory: workspace,
+        sessionId: "ses_turn",
+        messageId: "msg_turn_step_2",
+        turnId: "msg_turn_user",
+        reasonForChange: "Repeated status tick",
+        changes: [{ file: "note.md", before: "old", after: "new", diff: "-old\n+new" }],
+      },
+      { storeDir },
+    );
+    expect(first.recorded).toBe(true);
+    expect(first.entry?.turnId).toBe("msg_turn_user");
+    expect(second.recorded).toBe(false);
+    expect(second.duplicate).toBe(true);
+    expect(second.entry?.id).toBe(first.entry?.id);
+    expect(listAuditEntries(workspace, { storeDir }).entries).toHaveLength(1);
+  });
+
+  test("captures pre/post snapshots for modified markdown source plus regenerated PDF", () => {
+    const workspace = makeTempDir("openbio-audit-snap-ws-");
+    const storeDir = makeTempDir("openbio-audit-snap-store-");
+    fs.mkdirSync(path.join(workspace, "drafts"));
+    const sourcePath = path.join(workspace, "drafts", "pind_meeting_request.md");
+    const pdfPath = path.join(workspace, "drafts", "pind_meeting_request.pdf");
+    const oldSource = "# SARCOMED AB\n\nDraft request\n";
+    const newSource = "# Sarcomed AB\n\nDraft request\n";
+    const oldPdf = Buffer.from("%PDF-1.4\nold pdf\n");
+    const newPdf = Buffer.from("%PDF-1.4\nnew pdf\n");
+    fs.writeFileSync(sourcePath, oldSource);
+    fs.writeFileSync(pdfPath, oldPdf);
+
+    const snapshot = captureAuditSnapshot(
+      { directory: workspace, sessionId: "ses_snap", turnId: "msg_user_snap" },
+      { storeDir },
+    );
+    expect(snapshot.files).toBeGreaterThanOrEqual(2);
+
+    fs.writeFileSync(sourcePath, newSource);
+    fs.writeFileSync(pdfPath, newPdf);
+    const result = recordAuditEntry(
+      {
+        directory: workspace,
+        sessionId: "ses_snap",
+        messageId: "msg_assistant_snap",
+        turnId: "msg_user_snap",
+        reasonForChange: "Update title and rebuild PDF",
+        changes: [],
+        reviewedBy: ["Elena (Project Director)", "Nadia (QA / QC)"],
+      },
+      { storeDir },
+    );
+    expect(result.recorded).toBe(true);
+    expect(result.entry?.reviewedBy).toEqual(["Elena (Project Director)", "Nadia (QA / QC)"]);
+    const changes = result.entry?.changes ?? [];
+    expect(changes.map((change) => change.path)).toEqual([
+      "drafts/pind_meeting_request.md",
+      "drafts/pind_meeting_request.pdf",
+    ]);
+    const source = changes.find((change) => change.path.endsWith(".md"))!;
+    expect(source.status).toBe("modified");
+    expect(source.beforeSha256).toBe(sha256(oldSource));
+    expect(source.afterSha256).toBe(sha256(newSource));
+    expect(source.additions).toBe(1);
+    expect(source.deletions).toBe(1);
+    expect(source.diff).toContain("-# SARCOMED AB");
+    expect(source.diff).toContain("+# Sarcomed AB");
+    const pdf = changes.find((change) => change.path.endsWith(".pdf"))!;
+    expect(pdf.status).toBe("regenerated");
+    expect(pdf.beforeSha256).toBe(sha256(new Uint8Array(oldPdf)));
+    expect(pdf.afterSha256).toBe(sha256(new Uint8Array(newPdf)));
+    expect(pdf.afterSha256).not.toBe("UNKNOWN");
+  });
+
   test("skips empty changes, caps diff previews, and rejects unsafe changes", () => {
     const workspace = makeTempDir("openbio-audit-skip-ws-");
     const storeDir = makeTempDir("openbio-audit-skip-store-");
@@ -288,6 +378,7 @@ describe("audit ledger", () => {
       path.join(home, "Projects", "foundry_runs"),
       path.join(home, ".config", "opencode"),
       path.join(home, ".local", "share", "opencode"),
+      path.join(home, ".local", "share", "openbio-store", "audit"),
       path.join(home, "seeds"),
       path.join(home, ".ssh"),
     ]) {

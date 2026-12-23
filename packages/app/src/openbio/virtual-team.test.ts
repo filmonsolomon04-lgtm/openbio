@@ -61,15 +61,15 @@ describe("virtual team registry", () => {
     ) as { agent?: Record<string, unknown> }
     const agentIds = VIRTUAL_TEAM_MEMBERS.map((member) => member.id)
     for (const id of agentIds) expect(config.agent?.[id]).toBeDefined()
-    expect(config.agent?.director).toMatchObject({ mode: "all", model: "opencode-go/glm-5.3" })
+    expect(config.agent?.director).toMatchObject({ mode: "all", model: "opencode-go/deepseek-v4.1-flash" })
     expect(JSON.stringify(config.agent?.director)).toContain("clarifying questions")
     expect(JSON.stringify(config.agent?.director)).toContain("Do NOT immediately launch parallel")
     expect(JSON.stringify(config.agent?.director)).toContain("Start every reply directly with the substantive answer")
     for (const id of agentIds.filter((id) => id !== "director" && id !== "ectd-publisher")) {
-      expect(config.agent?.[id]).toMatchObject({ mode: "all", model: "opencode-go/glm-5.3" })
+      expect(config.agent?.[id]).toMatchObject({ mode: "all", model: "opencode-go/deepseek-v4.1-flash" })
       expect(JSON.stringify(config.agent?.[id])).toContain("Start every reply directly with the substantive answer")
     }
-    expect(config.agent?.["ectd-publisher"]).toMatchObject({ mode: "subagent", model: "opencode-go/glm-5.3" })
+    expect(config.agent?.["ectd-publisher"]).toMatchObject({ mode: "subagent", model: "opencode-go/deepseek-v4.1-flash" })
   })
 
   test("classifies Virtual Team and Plan-family agents", () => {

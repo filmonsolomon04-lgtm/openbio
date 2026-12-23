@@ -3,6 +3,7 @@ import { createSignal } from "solid-js"
 import type { Prompt } from "@/context/prompt-state"
 import {
   hasReadyForAgentMarker,
+  stripOpenAuditMarker,
   stripOpenDocDirectives,
   stripReadyForAgentMarker,
 } from "./doc-client"
@@ -72,7 +73,9 @@ export function cleanAssistantText(parts: readonly Part[] | undefined, limit = H
     parts
       .filter((part) => part.type === "text" && !part.synthetic && !part.ignored)
       .map((part) =>
-        part.type === "text" ? stripHuddleControlDirectives(stripOpenDocDirectives(part.text)).trim() : "",
+        part.type === "text"
+          ? stripHuddleControlDirectives(stripOpenAuditMarker(stripOpenDocDirectives(part.text))).trim()
+          : "",
       )
       .filter(Boolean)
       .join("\n\n"),
@@ -108,7 +111,7 @@ export function modifiedFiles(diffs: readonly HandoffDiff[] | undefined) {
 }
 
 export function formatPlanToAgentPrompt(text: string, labels: HandoffLabels) {
-  const clean = clip(stripReadyForAgentMarker(text))
+  const clean = clip(stripOpenAuditMarker(stripReadyForAgentMarker(text)))
   if (!clean) return labels.planToAgentPrefix
   return `${labels.planToAgentPrefix}\n\n${clean}`
 }

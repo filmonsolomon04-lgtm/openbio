@@ -205,12 +205,7 @@ function namePattern(variant: string) {
     .join("[\\s-]+")
 }
 
-export function detectDirectAddressee(
-  userMessage: string,
-  activeIds: readonly VirtualTeamId[],
-): VirtualTeamId | null {
-  const text = (userMessage ?? "").trim()
-  if (!text) return null
+function matchedNames(text: string, activeIds: readonly VirtualTeamId[]): VirtualTeamId[] {
   const active = new Set<VirtualTeamId>(activeIds)
   const matched: VirtualTeamId[] = []
   for (const id of active) {
@@ -219,9 +214,191 @@ export function detectDirectAddressee(
     const hit = variants.some((variant) => {
       const pattern = namePattern(variant)
       if (!pattern) return false
-      return new RegExp(`(?<![a-z0-9])${pattern}(?![a-z0-9])`, "i").test(text)
+      return new RegExp(`(?<![a-z0-9-])${pattern}(?![a-z0-9-])`, "i").test(text)
     })
     if (hit) matched.push(id)
   }
+  return matched
+}
+
+export function detectDirectAddressee(
+  userMessage: string,
+  activeIds: readonly VirtualTeamId[],
+): VirtualTeamId | null {
+  const text = (userMessage ?? "").trim()
+  if (!text) return null
+  const matched = matchedNames(text, activeIds)
   return matched.length === 1 ? matched[0]! : null
+}
+
+export const DISCIPLINE_KEYWORDS: Partial<Record<VirtualTeamId, readonly string[]>> = {
+  "marcus-cmc": [
+    "CMC",
+    "process",
+    "upstream",
+    "downstream",
+    "yield",
+    "expression",
+    "E. coli",
+    "inclusion body",
+    "solubilisation",
+    "solubilization",
+    "refolding",
+    "PEGylation",
+    "purification",
+    "formulation",
+    "analytical",
+    "stability",
+    "Module 3",
+    "drug substance",
+    "drug product",
+    "batch",
+    "scale-up",
+  ],
+  "sophie-reg": [
+    "FDA",
+    "EMA",
+    "regulatory",
+    "PIND",
+    "IND",
+    "NDA",
+    "505(b)(2)",
+    "pathway",
+    "comparability",
+    "briefing book",
+    "agency",
+    "meeting request",
+    "orphan",
+    "ODD",
+    "labeling",
+    "compliance",
+  ],
+  "jenny-md": [
+    "clinical",
+    "protocol",
+    "endpoint",
+    "patient",
+    "safety",
+    "adverse event",
+    "pharmacovigilance",
+    "IB",
+    "CSR",
+    "benefit-risk",
+    "inclusion",
+    "exclusion",
+  ],
+  "bob-biostats": [
+    "biostatistics",
+    "stats",
+    "sample size",
+    "power",
+    "estimand",
+    "SAP",
+    "TFL",
+    "randomization",
+    "p-value",
+    "RWE",
+  ],
+  "hannah-clinpharm": [
+    "PK",
+    "PD",
+    "pharmacokinetics",
+    "exposure",
+    "dosing",
+    "half-life",
+    "clearance",
+    "bridging",
+    "bioequivalence",
+  ],
+  "anders-nonclinical": [
+    "nonclinical",
+    "preclinical",
+    "toxicology",
+    "tox",
+    "pharmacology",
+    "animal",
+    "safety margin",
+    "Module 4",
+    "GLP",
+  ],
+  "claire-writer": ["medical writing", "narrative", "wording", "structure", "readability", "tone"],
+  "nadia-qa": ["QA", "QC", "audit", "citation check", "cross-reference", "consistency check"],
+  "victor-redteam": ["red team", "stress-test", "mock FDA", "challenge", "weakness"],
+}
+
+function keywordPattern(keyword: string): string {
+  const words = keyword.trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return ""
+  const joined = words
+    .map((word) => escapeRegExp(word))
+    .join("[\\s-]+")
+  const stem = /^[A-Za-z]{3,}$/.test(keyword) && !keyword.toLowerCase().endsWith("s")
+    ? `${joined}(?:s|es)?`
+    : joined
+  return `(?<![A-Za-z0-9-])${stem}(?![A-Za-z0-9-])`
+}
+
+function matchesDiscipline(text: string, id: VirtualTeamId): boolean {
+  const keywords = DISCIPLINE_KEYWORDS[id]
+  if (!keywords) return false
+  return keywords.some((keyword) => {
+    const pattern = keywordPattern(keyword)
+    if (!pattern) return false
+    return new RegExp(pattern, "i").test(text)
+  })
+}
+
+export function detectDisciplineSpecialist(
+  userMessage: string,
+  activeIds: readonly VirtualTeamId[],
+): VirtualTeamId | null {
+  const text = (userMessage ?? "").trim()
+  if (!text) return null
+  const matched = activeIds.filter((id) => id !== "director" && matchesDiscipline(text, id))
+  return matched.length === 1 ? matched[0]! : null
+}
+
+export function detectMeetingResponder(
+  userMessage: string,
+  activeIds: readonly VirtualTeamId[],
+): VirtualTeamId | null {
+  const text = (userMessage ?? "").trim()
+  if (!text) return null
+  const names = matchedNames(text, activeIds)
+  if (names.includes("director")) return "director"
+  if (names.length > 1) return null
+  if (names.length === 1) return names[0]!
+  return detectDisciplineSpecialist(text, activeIds)
+}
+
+export function normalizeHuddleTextKey(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[*_`#]/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+export function dedupeHuddleTextItems(items: readonly string[]): string[] {
+  const result: string[] = []
+  const keys: string[] = []
+  for (const raw of items) {
+    const value = raw.replace(/\s+/g, " ").trim()
+    if (!value) continue
+    const key = normalizeHuddleTextKey(value)
+    if (!key) continue
+    const duplicate = keys.some((existing) => {
+      if (existing === key) return true
+      const shorter = existing.length <= key.length ? existing : key
+      const longer = existing.length <= key.length ? key : existing
+      if (shorter.length < 16) return false
+      if (!longer.includes(shorter)) return false
+      return shorter.length / longer.length >= 0.8
+    })
+    if (duplicate) continue
+    keys.push(key)
+    result.push(value)
+  }
+  return result
 }

@@ -16,7 +16,7 @@ const labels: HandoffLabels = {
   planToAgentPrefix: "Execute the following plan from Plan mode:",
   reviewTitle: "Review what Agent completed",
   filesModified: "Files modified:",
-  reviewFooter: "Please check for gaps, inconsistencies, or next steps:",
+  reviewFooter: "Please confirm briefly whether everything looks right, or flag any substantive gaps or inconsistencies:",
   emptySummary: "(no summary available)",
 }
 

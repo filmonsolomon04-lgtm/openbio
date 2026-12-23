@@ -9,6 +9,7 @@ import {
   VIRTUAL_TEAM_MEMBERS,
   type VirtualTeamId,
 } from "./virtual-team"
+import { dedupeHuddleTextItems } from "./huddle-directives"
 
 export const HUDDLE_MIN_SPECIALISTS = 2
 export const HUDDLE_MAX_SPECIALISTS = 4
@@ -172,17 +173,7 @@ export function mergeHuddleTextList(
   existing: readonly string[],
   incoming: readonly string[],
 ): string[] {
-  const next = [...existing]
-  const seen = new Set(existing.map((item) => item.trim().toLowerCase()))
-  for (const raw of incoming) {
-    const value = raw.replace(/\s+/g, " ").trim()
-    if (!value) continue
-    const key = value.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    next.push(value)
-  }
-  return next
+  return dedupeHuddleTextItems([...existing, ...incoming])
 }
 
 export function createDefaultHuddleState(): HuddleState {

@@ -3,12 +3,17 @@ import {
   auditApiUrl,
   createAuditRecordTracker,
   extractAuditReasonAndReviewers,
+  filterAuditEntriesByDocument,
   formatAuditLedgerCsv,
   formatAuditReportMarkdown,
+  hasOpenAuditMarker,
+  listAuditDocumentPaths,
+  stripOpenAuditMarker,
   type AuditEntry,
   type AuditIntegrity,
 } from "./audit-client"
-import { wrapMessageWithDocContext } from "./doc-client"
+import { createOpenAuditTracker } from "./audit-state"
+import { stripOpenDocDirectives, wrapMessageWithDocContext } from "./doc-client"
 
 function entry(overrides: Partial<AuditEntry> = {}): AuditEntry {
   return {
@@ -65,7 +70,11 @@ describe("extractAuditReasonAndReviewers", () => {
     )
     expect(result.reasonForChange.startsWith("Update Module 3")).toBe(true)
     expect(result.reasonForChange).not.toContain("Execute the following plan")
-    expect(result.reviewedBy).toEqual(["Sophie (Regulatory Affairs)", "Claire (Medical Writer)"])
+    expect(result.reviewedBy).toEqual([
+      "Elena (Project Director)",
+      "Sophie (Regulatory Affairs)",
+      "Claire (Medical Writer)",
+    ])
   })
 })
 
@@ -142,6 +151,93 @@ describe("formatAuditLedgerCsv", () => {
   })
 })
 
+
+describe("audit document filtering", () => {
+  test("lists distinct document paths and filters entries for the selected document", () => {
+    const entries = [
+      entry({
+        sequence: 2,
+        changes: [
+          { ...entry().changes[0]!, path: "drafts/pind_meeting_request.pdf" },
+        ],
+      }),
+      entry({ sequence: 1, changes: [{ ...entry().changes[0]!, path: "docs/ctd.md" }] }),
+      entry({
+        sequence: 3,
+        changes: [
+          { ...entry().changes[0]!, path: "drafts/pind_meeting_request.md" },
+          { ...entry().changes[0]!, path: "docs/extra.md" },
+        ],
+      }),
+    ]
+    expect(listAuditDocumentPaths(entries)).toEqual([
+      "docs/ctd.md",
+      "docs/extra.md",
+      "drafts/pind_meeting_request.md",
+      "drafts/pind_meeting_request.pdf",
+    ])
+    expect(filterAuditEntriesByDocument(entries, "docs/ctd.md").map((item) => item.sequence)).toEqual([
+      1,
+    ])
+    expect(
+      filterAuditEntriesByDocument(entries, "drafts/pind_meeting_request.pdf").map(
+        (item) => item.sequence,
+      ),
+    ).toEqual([2])
+    expect(filterAuditEntriesByDocument(entries, "").length).toBe(3)
+  })
+})
+
+describe("OPEN_AUDIT marker handling", () => {
+  test("detects and strips [[OPEN_AUDIT]] from text", () => {
+    const text = "I've opened the Audit Trail panel for you. [[OPEN_AUDIT]]"
+    expect(hasOpenAuditMarker(text)).toBe(true)
+    expect(hasOpenAuditMarker("No marker here.")).toBe(false)
+    expect(stripOpenAuditMarker(text)).toBe("I've opened the Audit Trail panel for you. ")
+    expect(stripOpenDocDirectives(text).trim()).toBe("I've opened the Audit Trail panel for you.")
+  })
+
+  test("opens the Audit Trail once for an Agent reply and never in Chat mode", () => {
+    const tracker = createOpenAuditTracker()
+    tracker.prime("ses_a", ["old"])
+    expect(
+      tracker.claim({
+        sessionID: "ses_a",
+        messageID: "old",
+        completed: true,
+        text: "Opened [[OPEN_AUDIT]]",
+        mode: "agent",
+      }),
+    ).toBe(false)
+    expect(
+      tracker.claim({
+        sessionID: "ses_a",
+        messageID: "new",
+        completed: true,
+        text: "Opened [[OPEN_AUDIT]]",
+        mode: "agent",
+      }),
+    ).toBe(true)
+    expect(
+      tracker.claim({
+        sessionID: "ses_a",
+        messageID: "new",
+        completed: true,
+        text: "Opened [[OPEN_AUDIT]]",
+        mode: "agent",
+      }),
+    ).toBe(false)
+    expect(
+      tracker.claim({
+        sessionID: "ses_a",
+        messageID: "chat",
+        completed: true,
+        text: "[[OPEN_AUDIT]]",
+        mode: "chat",
+      }),
+    ).toBe(false)
+  })
+})
 
 describe("auditApiUrl", () => {
   test("always targets the OpenBio UI origin root API path even from nested routes", () => {

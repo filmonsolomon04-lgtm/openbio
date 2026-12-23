@@ -13,6 +13,7 @@ import {
 export type PlaybackPhase = "idle" | "loading" | "playing"
 
 export const AUTO_SPEAK_STORAGE_KEY = "openbio.voice.autoSpeak"
+export const AUTO_SEND_STORAGE_KEY = "openbio.voice.autoSend"
 export const AUTO_SPEAK_BLOCKED_NOTICE = "Auto-speak was blocked by the browser — click Listen to play."
 
 export type AutoSpeakMode = "agent" | "plan" | "chat"
@@ -31,6 +32,7 @@ export type VoiceState = {
   playbackPhase: PlaybackPhase
   playbackError: string | null
   autoSpeak: boolean
+  autoSend: boolean
   autoplayNotice: string | null
 }
 
@@ -51,6 +53,25 @@ function readAutoSpeakPreference() {
 function writeAutoSpeakPreference(enabled: boolean) {
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, String(enabled))
+  } catch {
+    // Storage can be unavailable or blocked; keep the in-memory preference.
+  }
+}
+
+function readAutoSendPreference() {
+  try {
+    if (typeof localStorage === "undefined") return true
+    const raw = localStorage.getItem(AUTO_SEND_STORAGE_KEY)
+    if (raw === null) return true
+    return raw !== "false" && raw !== "0"
+  } catch {
+    return true
+  }
+}
+
+function writeAutoSendPreference(enabled: boolean) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(AUTO_SEND_STORAGE_KEY, String(enabled))
   } catch {
     // Storage can be unavailable or blocked; keep the in-memory preference.
   }
@@ -339,6 +360,7 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     playbackPhase: "idle",
     playbackError: null,
     autoSpeak: readAutoSpeakPreference(),
+    autoSend: readAutoSendPreference(),
     autoplayNotice: null,
   })
 
@@ -363,6 +385,12 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     const next = Boolean(enabled)
     setState("autoSpeak", next)
     writeAutoSpeakPreference(next)
+  }
+
+  function setAutoSend(enabled: boolean) {
+    const next = Boolean(enabled)
+    setState("autoSend", next)
+    writeAutoSendPreference(next)
   }
 
   function dismissAutoplayNotice() {
@@ -623,6 +651,7 @@ export function createVoiceController(overrides: Partial<VoiceControllerDeps> = 
     speakMessage,
     stopSpeaking,
     setAutoSpeak,
+    setAutoSend,
     dismissAutoplayNotice,
   }
 }
@@ -635,6 +664,8 @@ export const activeAudioLevel = voiceController.activeAudioLevel
 export const activeAgentId = voiceController.activeAgentId
 export const autoSpeak = () => voiceState.autoSpeak
 export const setAutoSpeak = voiceController.setAutoSpeak
+export const autoSend = () => voiceState.autoSend
+export const setAutoSend = voiceController.setAutoSend
 export const ensureVoiceStatus = voiceController.ensureVoiceStatus
 export const speakMessage = voiceController.speakMessage
 export const stopSpeaking = voiceController.stopSpeaking

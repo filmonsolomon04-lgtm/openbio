@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js"
 import {
   extractAuditReasonAndReviewers,
+  hasOpenAuditMarker,
   listAuditEntries,
   recordAuditEntry,
   type AuditEntry,
@@ -94,6 +95,7 @@ export type RecordCompletedAgentTurnInput = {
   directory: string
   sessionId: string
   messageId: string
+  turnId?: string
   userMessageText: string
   changes: AuditRecordChangePayload[]
   turnStartedAtMs?: number
@@ -111,6 +113,7 @@ export async function recordCompletedAgentTurn(
     directory: input.directory,
     sessionId: input.sessionId,
     messageId: input.messageId,
+    ...(input.turnId ? { turnId: input.turnId } : {}),
     approvedBy,
     executedBy: "Agent (build)",
     reviewedBy: extracted.reviewedBy,
@@ -120,6 +123,63 @@ export async function recordCompletedAgentTurn(
   })
   if (auditMode() !== "chat") await refreshAudit(input.directory)
   return response
+}
+
+export type OpenAuditTrackerClaimInput = {
+  sessionID: string
+  messageID: string
+  completed: boolean
+  text: string
+  mode: "agent" | "plan" | "chat"
+}
+
+export function createOpenAuditTracker() {
+  const primed = new Set<string>()
+  const historical = new Map<string, Set<string>>()
+  const claimed = new Map<string, Set<string>>()
+
+  return {
+    prime(sessionID: string, messages: readonly (string | { id: string })[]) {
+      if (!sessionID || primed.has(sessionID)) return
+      primed.add(sessionID)
+      historical.set(
+        sessionID,
+        new Set(messages.map((message) => (typeof message === "string" ? message : message.id))),
+      )
+    },
+    isPrimed(sessionID: string) {
+      return primed.has(sessionID)
+    },
+    isHistorical(sessionID: string, messageID: string) {
+      return historical.get(sessionID)?.has(messageID) ?? false
+    },
+    claim(input: OpenAuditTrackerClaimInput): boolean {
+      if (!input.sessionID || !input.messageID || !input.completed) return false
+      const already = claimed.get(input.sessionID) ?? new Set<string>()
+      if (input.mode === "chat") {
+        already.add(input.messageID)
+        claimed.set(input.sessionID, already)
+        return false
+      }
+      if (historical.get(input.sessionID)?.has(input.messageID)) return false
+      if (already.has(input.messageID)) return false
+      if (!hasOpenAuditMarker(input.text)) return false
+      already.add(input.messageID)
+      claimed.set(input.sessionID, already)
+      return true
+    },
+    reset(sessionID?: string) {
+      if (sessionID) {
+        primed.delete(sessionID)
+        historical.delete(sessionID)
+        claimed.delete(sessionID)
+        return
+      }
+      primed.clear()
+      historical.clear()
+      claimed.clear()
+    },
+  }
 }
 
 export function useAuditState() {

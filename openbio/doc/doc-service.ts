@@ -103,6 +103,7 @@ function guardedPaths(): string[] {
     path.join(home, "Projects", "foundry_runs"),
     path.join(home, ".config", "opencode"),
     path.join(home, ".local", "share", "opencode"),
+    path.join(home, ".local", "share", "openbio-store", "audit"),
     path.join(home, "seeds"),
     path.join(home, ".ssh"),
   ];

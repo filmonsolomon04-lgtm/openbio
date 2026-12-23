@@ -44,6 +44,74 @@ export type FetchSpeechParams = {
 }
 
 const VOICE_API_BASE = "/api/openbio/voice"
+
+export const VOICE_BIOTECH_VOCABULARY =
+  "Roche, PEG-IGF-1, PEGylation, E. coli, solubilisation, refolding, purification, PIND, IND, NDA, 505(b)(2), DMD, Testosterone Cypionate, CMC, PK/PD, eCTD, FDA, EMA, Sarcomed AB"
+
+const DEFAULT_VOICE_TEAM_NAMES = [
+  "Elena",
+  "Sophie",
+  "Jenny",
+  "Bob",
+  "Marcus",
+  "Hannah",
+  "Anders",
+  "Claire",
+  "Nadia",
+  "Victor",
+]
+
+export function buildVoiceTranscriptionPrompt(input?: {
+  topic?: string
+  agenda?: string
+  teamMembers?: readonly string[]
+  maxChars?: number
+}): string {
+  const maxChars = Math.max(200, Math.floor(input?.maxChars ?? 1200))
+  const parts = [`Biotech and regulatory vocabulary: ${VOICE_BIOTECH_VOCABULARY}.`]
+  const topic = (input?.topic ?? "").replace(/\s+/g, " ").trim()
+  if (topic) parts.push(`Meeting topic: ${topic}.`)
+  const agenda = (input?.agenda ?? "").replace(/\s+/g, " ").trim()
+  if (agenda) parts.push(`Meeting agenda: ${agenda}.`)
+  const members = (input?.teamMembers?.length ? input.teamMembers : DEFAULT_VOICE_TEAM_NAMES)
+    .map((name) => name.trim())
+    .filter(Boolean)
+  if (members.length > 0) parts.push(`Active team members: ${[...new Set(members)].join(", ")}.`)
+  return parts.join(" ").slice(0, maxChars).trim()
+}
+
+const KNOWN_WHISPER_NOISE = new Set([
+  "wooo",
+  "woo",
+  "wooo hoo",
+  "thank you",
+  "thank you very much",
+  "thanks for watching",
+  "thanks for watching everyone",
+  "bye",
+  "bye bye",
+  "you",
+])
+const SHORT_CLIP_NOISE_MAX_SECONDS = 4
+
+export function filterVoiceTranscript(
+  rawText: string,
+  options?: { durationSec?: number; shortClipMaxSeconds?: number },
+): string {
+  const text = typeof rawText === "string" ? rawText.trim() : ""
+  if (!text) return ""
+  const normalized = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (!normalized) return ""
+  const duration = options?.durationSec
+  const maxSeconds = options?.shortClipMaxSeconds ?? SHORT_CLIP_NOISE_MAX_SECONDS
+  const shortClip = typeof duration !== "number" || !Number.isFinite(duration) || duration <= maxSeconds
+  if (shortClip && KNOWN_WHISPER_NOISE.has(normalized)) return ""
+  return text
+}
 const RECORDER_MIME_TYPES = [
   "audio/webm;codecs=opus",
   "audio/webm",
@@ -539,10 +607,13 @@ export async function transcribeAudioBlob(
   blob: Blob,
   filename?: string,
   signal?: AbortSignal,
+  options?: { prompt?: string },
 ): Promise<VoiceTranscript> {
   const form = new FormData()
   if (filename) form.append("file", blob, filename)
   else form.append("file", blob)
+  const prompt = options?.prompt?.trim()
+  if (prompt) form.append("prompt", prompt)
   const response = await fetch(`${VOICE_API_BASE}/transcribe`, {
     method: "POST",
     credentials: "same-origin",
@@ -551,7 +622,14 @@ export async function transcribeAudioBlob(
     signal,
   })
   if (!response.ok) throw new Error(await readErrorMessage(response))
-  return (await response.json()) as VoiceTranscript
+  const data = (await response.json()) as VoiceTranscript
+  if (data && typeof data === "object") {
+    return {
+      ...data,
+      text: filterVoiceTranscript(data.text ?? "", { durationSec: data.duration_sec }),
+    }
+  }
+  return data
 }
 
 export async function fetchSpeechAudio(params: FetchSpeechParams, signal?: AbortSignal): Promise<Blob> {

@@ -817,7 +817,7 @@ test.describe("OpenBio agent/chat toggle", () => {
       await expect(handoffPlanEditor).toContainText("src/feature.ts")
       await expect(handoffPlanEditor).toContainText("tests/feature.test.ts")
       await expect(handoffPlanEditor).toContainText("AGENT_CLEAN_SUMMARY")
-      await expect(handoffPlanEditor).toContainText("Please check for gaps, inconsistencies, or next steps:")
+      await expect(handoffPlanEditor).toContainText("Please confirm briefly whether everything looks right, or flag any substantive gaps or inconsistencies:")
       await expect(handoffPlanEditor).toBeFocused()
       const reviewText = await handoffPlanEditor.innerText()
       expect(reviewText).not.toContain("REASONING_SECRET")

@@ -1146,7 +1146,7 @@ describe("huddle Elena-chaired iterative discovery call", () => {
       roster,
       mode: "strategy",
       roundType: "kickoff",
-      userMessage: "Use overall survival as the primary endpoint.",
+      userMessage: "That covers everything we need for now.",
       priorTurns: [...entries, ...beatEntries],
       discoveredFacts: beat.facts,
       openQuestions: beat.openQuestions,
@@ -1643,5 +1643,94 @@ describe("huddle control directive hygiene and direct addressing", () => {
     expect(entries).toEqual(["director"])
     expect(result.entries.map((entry) => entry.agentId)).toEqual(["director"])
     expect(executed).not.toContain("sophie-reg")
+  })
+})
+
+describe("VT4.10 direct discipline routing, minutes dedupe, and literature actions", () => {
+  const roster = ["sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc"] as const
+
+  test("routes an unaddressed CMC question straight to Marcus without an Elena handoff", async () => {
+    const executed: string[] = []
+    const beat = await runDiscoveryBeat({
+      topic: "PIND 172578 CMC strategy",
+      roster,
+      userMessage:
+        "we looked at Roche's process and yields are very low in E. coli refolding and PEGylation",
+      createId: (() => {
+        let id = 0
+        return () => `topic-${++id}`
+      })(),
+      executeTurn: async (turn) => {
+        executed.push(turn.specialist.id)
+        return "Let's review the upstream yield and refolding conditions first."
+      },
+      onEntry: () => {},
+    })
+    expect(beat.error).toBeUndefined()
+    expect(executed).toEqual(["marcus-cmc"])
+    expect(beat.entries.map((entry) => entry.agentId)).toEqual(["marcus-cmc"])
+    expect(beat.entries[0]!.text).toContain("upstream yield")
+  })
+
+  test("keeps Elena for direct Elena address, cross-functional messages, and inactive/unknown specialists", async () => {
+    async function firstSpeaker(message: string) {
+      const executed: string[] = []
+      await runDiscoveryBeat({
+        topic: "PIND 172578 strategy",
+        roster,
+        userMessage: message,
+        executeTurn: async (turn) => {
+          executed.push(turn.specialist.id)
+          return "Short reply."
+        },
+      })
+      return executed
+    }
+    expect(await firstSpeaker("Elena, what about the CMC process and E. coli yield?")).toEqual([
+      "director",
+    ])
+    expect(
+      await firstSpeaker(
+        "We need to align CMC stability, the FDA regulatory pathway, and the clinical endpoint.",
+      ),
+    ).toEqual(["director"])
+    expect(await firstSpeaker("What does PK/PD exposure and dosing look like?")).toEqual(["director"])
+  })
+
+  test("instructs specialists to emit ACTION for live literature or abstract requests", () => {
+    const prompt = buildDiscoverySpecialistPrompt({
+      topic: "PIND 172578 strategy",
+      specialist: getVirtualTeamMember("sophie-reg")!,
+      userMessage: "Can you pull the latest congress abstracts on PEGylation?",
+    })
+    expect(prompt).toContain("do not promise to pull it mid-call")
+    expect(prompt).toContain("ACTION: <specific literature or abstract request>")
+  })
+
+  test("deduplicates confirmed facts and open unknowns in exported minutes", () => {
+    const markdown = formatHuddleMinutesMarkdown({
+      mode: "strategy",
+      roundType: "kickoff",
+      topic: "PIND 172578",
+      participants: ["director", "sophie-reg"],
+      entries: [],
+      actionItems: [],
+      discoveredFacts: [
+        "Asset is PEG-IGF-1 for DMD",
+        "asset is peg igf 1 for dmd.",
+        "Goal is IND-enabling studies",
+        "Goal is IND enabling studies.",
+      ],
+      openQuestions: [
+        "Which clinical endpoint anchors the package?",
+        "which clinical endpoint anchors the package",
+        "Confirm CMC release specifications",
+      ],
+    })
+    expect(markdown.match(/Asset is PEG-IGF-1 for DMD/g)).toHaveLength(1)
+    expect(markdown).not.toContain("asset is peg igf 1 for dmd")
+    expect(markdown.match(/Goal is IND-enabling studies/g)).toHaveLength(1)
+    expect(markdown.match(/Which clinical endpoint anchors the package\?/g)).toHaveLength(1)
+    expect(markdown).not.toContain("which clinical endpoint anchors the package")
   })
 })

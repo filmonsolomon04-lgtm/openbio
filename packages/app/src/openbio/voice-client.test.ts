@@ -1,12 +1,22 @@
 import { describe, expect, test } from "bun:test"
-import { cleanTextForSpeech, normalizeBiotechSpeechText, spellDigitsGrouped, splitSpeechChunks } from "./voice-client"
 import {
+  buildVoiceTranscriptionPrompt,
+  cleanTextForSpeech,
+  filterVoiceTranscript,
+  normalizeBiotechSpeechText,
+  spellDigitsGrouped,
+  splitSpeechChunks,
+} from "./voice-client"
+import {
+  AUTO_SEND_STORAGE_KEY,
   AUTO_SPEAK_BLOCKED_NOTICE,
   AUTO_SPEAK_STORAGE_KEY,
+  autoSend,
   autoSpeak,
   autoSpeakAgentIdFor,
   createAutoSpeakTracker,
   createVoiceController,
+  setAutoSend,
   setAutoSpeak,
   type SpeechAudioElement,
 } from "./voice-state"
@@ -597,5 +607,83 @@ describe("voice TTS strips Team Meeting control tags", () => {
     )
     expect(inline).not.toMatch(/fact:|next_speaker:|sophie-reg/i)
     expect(inline).toContain("Thanks, that helps.")
+
+    const audit = cleanTextForSpeech("I've opened the Audit Trail panel for you. [[OPEN_AUDIT]]")
+    expect(audit).not.toContain("OPEN_AUDIT")
+    expect(audit).not.toContain("[[")
+    expect(audit).toContain("Audit Trail panel")
+  })
+})
+
+describe("voice transcription prompt and noise filter", () => {
+  test("builds a concise biotech vocabulary prompt with meeting context and active team names", () => {
+    const prompt = buildVoiceTranscriptionPrompt({
+      topic: "PIND 172578 CMC review",
+      agenda: "Review Roche process yields and PEGylation",
+      teamMembers: ["Elena", "Marcus", "Sophie"],
+    })
+    for (const term of [
+      "Roche",
+      "PEG-IGF-1",
+      "PEGylation",
+      "E. coli",
+      "solubilisation",
+      "refolding",
+      "purification",
+      "PIND",
+      "IND",
+      "NDA",
+      "505(b)(2)",
+      "DMD",
+      "Testosterone Cypionate",
+      "CMC",
+      "PK/PD",
+      "eCTD",
+      "FDA",
+      "EMA",
+      "Sarcomed AB",
+      "PIND 172578 CMC review",
+      "Review Roche process yields and PEGylation",
+      "Elena, Marcus, Sophie",
+    ]) {
+      expect(prompt).toContain(term)
+    }
+    expect(buildVoiceTranscriptionPrompt({ topic: "x".repeat(5000) }).length).toBeLessThanOrEqual(1200)
+  })
+
+  test("filters empty, punctuation-only, and short-clip Whisper hallucination noise", () => {
+    expect(filterVoiceTranscript("")).toBe("")
+    expect(filterVoiceTranscript("... !!!")).toBe("")
+    expect(filterVoiceTranscript("WOOO!", { durationSec: 0.8 })).toBe("")
+    expect(filterVoiceTranscript("woo", { durationSec: 1.2 })).toBe("")
+    expect(filterVoiceTranscript("Thank you.", { durationSec: 1.5 })).toBe("")
+    expect(filterVoiceTranscript("Thanks for watching.", { durationSec: 2 })).toBe("")
+    expect(filterVoiceTranscript("Bye.", { durationSec: 0.6 })).toBe("")
+    expect(filterVoiceTranscript("you", { durationSec: 1 })).toBe("")
+    expect(
+      filterVoiceTranscript("PIND 172578 nonclinical bridging gap", { durationSec: 1.2 }),
+    ).toBe("PIND 172578 nonclinical bridging gap")
+    // A long enough clip is not treated as a short noise hallucination.
+    expect(filterVoiceTranscript("Thank you.", { durationSec: 9 })).toBe("Thank you.")
+  })
+
+  test("Auto-send defaults ON and persists the toggle safely", () => {
+    const previous = localStorage.getItem(AUTO_SEND_STORAGE_KEY)
+    try {
+      localStorage.removeItem(AUTO_SEND_STORAGE_KEY)
+      const controller = createVoiceController()
+      expect(controller.state.autoSend).toBe(true)
+      controller.setAutoSend(false)
+      expect(controller.state.autoSend).toBe(false)
+      expect(localStorage.getItem(AUTO_SEND_STORAGE_KEY)).toBe("false")
+      const second = createVoiceController()
+      expect(second.state.autoSend).toBe(false)
+      setAutoSend(true)
+      expect(autoSend()).toBe(true)
+      expect(localStorage.getItem(AUTO_SEND_STORAGE_KEY)).toBe("true")
+    } finally {
+      if (previous === null) localStorage.removeItem(AUTO_SEND_STORAGE_KEY)
+      else localStorage.setItem(AUTO_SEND_STORAGE_KEY, previous)
+    }
   })
 })

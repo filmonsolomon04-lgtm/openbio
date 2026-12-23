@@ -9,6 +9,7 @@ import {
 } from "./voice/worker-client";
 import { DocServiceError, listWorkspaceDocs, readWorkspaceRaw } from "./doc/doc-service";
 import {
+  captureAuditSnapshot,
   listAuditEntries,
   recordAuditEntry,
   type AuditChangeInput,
@@ -208,7 +209,7 @@ async function handleVoiceSpeak(req: Request): Promise<Response> {
   }
 }
 
-async function handleVoiceTranscribe(req: Request): Promise<Response> {
+async function handleVoiceTranscribe(req: Request, url?: URL): Promise<Response> {
   const lengthHeader = req.headers.get("content-length");
   if (lengthHeader) {
     const declared = Number(lengthHeader);
@@ -240,6 +241,9 @@ async function handleVoiceTranscribe(req: Request): Promise<Response> {
   const normalizedType = normalizeContentType(contentType);
   let data: Uint8Array;
   let extension: string;
+  let prompt: string | undefined;
+  const queryPrompt = url?.searchParams.get("prompt")?.trim();
+  if (queryPrompt) prompt = queryPrompt;
 
   if (normalizedType === "multipart/form-data") {
     let form: FormData;
@@ -257,6 +261,14 @@ async function handleVoiceTranscribe(req: Request): Promise<Response> {
     const file = form.get("file");
     if (!file || typeof file === "string") {
       return jsonResponse({ ok: false, error: "multipart field 'file' is required" }, 400);
+    }
+    const promptField = form.get("prompt");
+    if (promptField !== null && promptField !== undefined) {
+      if (typeof promptField !== "string") {
+        return jsonResponse({ ok: false, error: "prompt must be a string" }, 400);
+      }
+      const trimmedPrompt = promptField.trim();
+      if (trimmedPrompt) prompt = trimmedPrompt;
     }
     const blob = file as Blob & { name?: string; type?: string };
     if (blob.size === 0) {
@@ -305,8 +317,12 @@ async function handleVoiceTranscribe(req: Request): Promise<Response> {
     extension = mapped;
   }
 
+  if (prompt !== undefined && prompt.length > 2000) {
+    return jsonResponse({ ok: false, error: "prompt exceeds maximum length of 2000 characters" }, 400);
+  }
+
   try {
-    const result = await voiceWorker.transcribeAudio(data, extension);
+    const result = await voiceWorker.transcribeAudio(data, extension, prompt);
     return jsonResponse({
       ok: result.ok,
       text: result.text,
@@ -361,6 +377,35 @@ async function handleAuditRequest(req: Request, url: URL): Promise<Response> {
       });
     }
 
+    if (url.pathname === "/api/openbio/audit/snapshot") {
+      if (req.method !== "POST") {
+        return jsonResponse(
+          { error: "method_not_allowed", message: "Method not allowed" },
+          405,
+          { Allow: "POST" },
+        );
+      }
+      let rawBody: unknown;
+      try {
+        rawBody = await req.json();
+      } catch {
+        return jsonResponse({ error: "invalid_json", message: "Invalid JSON body" }, 400);
+      }
+      if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+        return jsonResponse(
+          { error: "invalid_audit_input", message: "Audit snapshot body must be an object" },
+          400,
+        );
+      }
+      const body = rawBody as Record<string, unknown>;
+      const result = captureAuditSnapshot({
+        directory: typeof body.directory === "string" ? body.directory : "",
+        sessionId: typeof body.sessionId === "string" ? body.sessionId : "",
+        turnId: typeof body.turnId === "string" ? body.turnId : "",
+      });
+      return jsonResponse({ ok: true, ...result });
+    }
+
     if (url.pathname === "/api/openbio/audit/record") {
       if (req.method !== "POST") {
         return jsonResponse(
@@ -392,6 +437,7 @@ async function handleAuditRequest(req: Request, url: URL): Promise<Response> {
         directory,
         sessionId: typeof body.sessionId === "string" ? body.sessionId : "",
         messageId: typeof body.messageId === "string" ? body.messageId : "",
+        turnId: typeof body.turnId === "string" ? body.turnId : undefined,
         approvedBy: typeof body.approvedBy === "string" ? body.approvedBy : undefined,
         executedBy: typeof body.executedBy === "string" ? body.executedBy : undefined,
         reviewedBy: Array.isArray(body.reviewedBy)
@@ -531,11 +577,11 @@ Bun.serve({
         }
         return handleVoiceSpeak(req);
       }
-      if (url.pathname === "/api/openbio/voice/transcribe") {
+      if (url.pathname === "/api/openbio/voice/transcribe" || url.pathname === "/api/openbio/voice/stt") {
         if (req.method !== "POST") {
           return jsonResponse({ ok: false, error: "Method not allowed" }, 405, { Allow: "POST" });
         }
-        return handleVoiceTranscribe(req);
+        return handleVoiceTranscribe(req, url);
       }
       return jsonResponse({ ok: false, error: "Not found" }, 404);
     }

@@ -24,6 +24,7 @@ export type AuditEntry = {
   projectDirectory: string;
   sessionId: string;
   messageId: string;
+  turnId?: string;
   approvedBy: string;
   executedBy: string;
   reviewedBy: string[];
@@ -46,6 +47,8 @@ export type AuditChangeInput = {
   status?: string;
   before?: string;
   after?: string;
+  beforeSha256?: string;
+  afterSha256?: string;
   additions?: number;
   deletions?: number;
   diff?: string;
@@ -57,6 +60,7 @@ export type AuditEntryInput = {
   directory: string;
   sessionId: string;
   messageId: string;
+  turnId?: string;
   approvedBy?: string;
   executedBy?: string;
   reviewedBy?: string[];
@@ -84,6 +88,20 @@ export type AuditRecordResult = {
   integrity: AuditIntegrity;
 };
 
+export type AuditSnapshotInput = {
+  directory: string;
+  sessionId: string;
+  turnId: string;
+};
+
+export type AuditSnapshotResult = {
+  directory: string;
+  sessionId: string;
+  turnId: string;
+  files: number;
+  capturedAtUtc: string;
+};
+
 const GENESIS_HASH = "GENESIS";
 const MAX_REASON_CHARS = 4000;
 const MAX_DIFF_CHARS = 6000;
@@ -91,6 +109,44 @@ const DIFF_TRUNCATION_MARKER = "\n... [diff truncated]";
 const REGENERATED_PDF_TOLERANCE_MS = 1500;
 const DEFAULT_APPROVER = "Project User";
 const DEFAULT_EXECUTOR = "Agent (build)";
+const SNAPSHOT_SKIP_DIRECTORIES = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "build",
+  ".venv",
+  ".cache",
+  "__pycache__",
+  ".next",
+  ".turbo",
+  "coverage",
+  ".playwright-report",
+  "test-results",
+]);
+const SNAPSHOT_SKIP_ROOT_FILES = new Set([
+  ".openbio-password",
+  "server.log",
+  "server.pid",
+  "ui.log",
+  "ui.pid",
+]);
+const SNAPSHOT_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const SNAPSHOT_MAX_FILES = 5000;
+const SNAPSHOT_MAX_ENTRIES = 200;
+
+type SnapshotFile = {
+  sha256: string;
+  size: number;
+  text?: string;
+};
+
+type WorkspaceSnapshot = {
+  directory: string;
+  createdAt: number;
+  files: Map<string, SnapshotFile>;
+};
+
+const workspaceSnapshots = new Map<string, WorkspaceSnapshot>();
 
 function sha256Hex(value: string | Uint8Array): string {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -278,16 +334,31 @@ function normalizeAuditChange(input: AuditChangeInput, realDirectory: string): A
   const hasBefore = typeof input.before === "string";
   const hasAfter = typeof input.after === "string";
   const status = resolveStatus(input, hasBefore, hasAfter);
-  const beforeSha256 = hashTextOrNone(input.before);
+  const beforeSha256 =
+    typeof input.before === "string"
+      ? sha256Hex(input.before)
+      : typeof input.beforeSha256 === "string" && input.beforeSha256.trim()
+        ? input.beforeSha256.trim()
+        : hashTextOrNone(input.before);
   const afterBytes = hasAfter ? undefined : readWorkspaceFileBytes(realDirectory, relPath);
   const afterSha256 = hasAfter
     ? sha256Hex(input.after!)
-    : afterBytes
-      ? sha256Hex(new Uint8Array(afterBytes))
-      : "DELETED";
-  const additions = typeof input.additions === "number" && Number.isFinite(input.additions) ? Math.max(0, Math.floor(input.additions)) : 0;
-  const deletions = typeof input.deletions === "number" && Number.isFinite(input.deletions) ? Math.max(0, Math.floor(input.deletions)) : 0;
-  const diff = capDiff(typeof input.diff === "string" ? input.diff : typeof input.patch === "string" ? input.patch : "");
+    : typeof input.afterSha256 === "string" && input.afterSha256.trim()
+      ? input.afterSha256.trim()
+      : afterBytes
+        ? sha256Hex(new Uint8Array(afterBytes))
+        : "DELETED";
+  const providedDiff =
+    typeof input.diff === "string" ? input.diff : typeof input.patch === "string" ? input.patch : "";
+  let additions = typeof input.additions === "number" && Number.isFinite(input.additions) ? Math.max(0, Math.floor(input.additions)) : 0;
+  let deletions = typeof input.deletions === "number" && Number.isFinite(input.deletions) ? Math.max(0, Math.floor(input.deletions)) : 0;
+  let diff = capDiff(providedDiff);
+  if (!providedDiff && hasBefore && hasAfter && input.before !== input.after) {
+    const generated = buildUnifiedDiff(relPath, input.before!, input.after!);
+    if (typeof input.additions !== "number") additions = generated.additions;
+    if (typeof input.deletions !== "number") deletions = generated.deletions;
+    diff = capDiff(generated.diff);
+  }
   return {
     path: relPath,
     status,
@@ -344,10 +415,272 @@ function appendRegeneratedPdfs(
   return additions.length > 0 ? [...changes, ...additions] : changes;
 }
 
+function snapshotKeyFor(realDirectory: string, sessionId: string, turnId: string): string {
+  return `${sha256Hex(realDirectory)}\u0000${sessionId}\u0000${turnId}`;
+}
+
+function isLikelyBinary(bytes: Buffer, relPath: string): boolean {
+  if (relPath.toLowerCase().endsWith(".pdf")) return true;
+  const limit = Math.min(bytes.length, 8000);
+  for (let index = 0; index < limit; index++) {
+    if (bytes[index] === 0) return true;
+  }
+  return false;
+}
+
+function scanWorkspaceFiles(realDirectory: string): Map<string, SnapshotFile> {
+  const files = new Map<string, SnapshotFile>();
+  let count = 0;
+
+  const walk = (dir: string): void => {
+    if (count >= SNAPSHOT_MAX_FILES) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      if (count >= SNAPSHOT_MAX_FILES) return;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (SNAPSHOT_SKIP_DIRECTORIES.has(entry.name)) continue;
+        walk(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const relPath = path.relative(realDirectory, fullPath).split(path.sep).join("/");
+      if (!relPath.includes("/") && SNAPSHOT_SKIP_ROOT_FILES.has(entry.name)) continue;
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile() || stat.size > SNAPSHOT_MAX_FILE_BYTES) continue;
+      let bytes: Buffer;
+      try {
+        bytes = fs.readFileSync(fullPath);
+      } catch {
+        continue;
+      }
+      const binary = isLikelyBinary(bytes, relPath);
+      files.set(relPath, {
+        sha256: sha256Hex(new Uint8Array(bytes)),
+        size: bytes.byteLength,
+        ...(binary ? {} : { text: bytes.toString("utf8") }),
+      });
+      count++;
+    }
+  };
+
+  walk(realDirectory);
+  return files;
+}
+
+function pruneSnapshots(): void {
+  while (workspaceSnapshots.size > SNAPSHOT_MAX_ENTRIES) {
+    const oldest = workspaceSnapshots.keys().next();
+    if (oldest.done) break;
+    workspaceSnapshots.delete(oldest.value);
+  }
+}
+
+export function captureAuditSnapshot(
+  input: AuditSnapshotInput,
+  opts?: AuditStoreOptions,
+): AuditSnapshotResult {
+  const realDirectory = validateWorkspaceDir(input.directory);
+  const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+  const turnId = typeof input.turnId === "string" ? input.turnId.trim() : "";
+  if (!sessionId) throw new DocServiceError(400, "invalid_audit_input", "sessionId is required");
+  if (!turnId) throw new DocServiceError(400, "invalid_audit_input", "turnId is required");
+  const files = scanWorkspaceFiles(realDirectory);
+  const key = snapshotKeyFor(realDirectory, sessionId, turnId);
+  workspaceSnapshots.set(key, { directory: realDirectory, createdAt: Date.now(), files });
+  pruneSnapshots();
+  return {
+    directory: realDirectory,
+    sessionId,
+    turnId,
+    files: files.size,
+    capturedAtUtc: new Date().toISOString(),
+  };
+}
+
+function splitDiffLines(text: string): string[] {
+  if (text.length === 0) return [];
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const trimmed = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+  return trimmed.split("\n");
+}
+
+function buildUnifiedDiff(
+  relPath: string,
+  beforeText: string,
+  afterText: string,
+): { additions: number; deletions: number; diff: string } {
+  const beforeLines = splitDiffLines(beforeText);
+  const afterLines = splitDiffLines(afterText);
+  const n = beforeLines.length;
+  const m = afterLines.length;
+  const ops: Array<{ type: " " | "-" | "+"; line: string }> = [];
+  let additions = 0;
+  let deletions = 0;
+
+  if (n * m > 400_000) {
+    for (const line of beforeLines) {
+      ops.push({ type: "-", line });
+      deletions++;
+    }
+    for (const line of afterLines) {
+      ops.push({ type: "+", line });
+      additions++;
+    }
+  } else {
+    const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        dp[i]![j] =
+          beforeLines[i] === afterLines[j]
+            ? dp[i + 1]![j + 1]! + 1
+            : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (beforeLines[i] === afterLines[j]) {
+        ops.push({ type: " ", line: beforeLines[i]! });
+        i++;
+        j++;
+      } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+        ops.push({ type: "-", line: beforeLines[i]! });
+        deletions++;
+        i++;
+      } else {
+        ops.push({ type: "+", line: afterLines[j]! });
+        additions++;
+        j++;
+      }
+    }
+    while (i < n) {
+      ops.push({ type: "-", line: beforeLines[i]! });
+      deletions++;
+      i++;
+    }
+    while (j < m) {
+      ops.push({ type: "+", line: afterLines[j]! });
+      additions++;
+      j++;
+    }
+  }
+
+  const oldRange = n === 0 ? "0,0" : `1,${n}`;
+  const newRange = m === 0 ? "0,0" : `1,${m}`;
+  const body = ops.map((op) => `${op.type}${op.line}`).join("\n");
+  return {
+    additions,
+    deletions,
+    diff: `--- a/${relPath}\n+++ b/${relPath}\n@@ -${oldRange} +${newRange} @@\n${body}`,
+  };
+}
+
+function snapshotDeltaChanges(
+  before: Map<string, SnapshotFile>,
+  after: Map<string, SnapshotFile>,
+): AuditChangeInput[] {
+  const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
+  const changes: AuditChangeInput[] = [];
+  for (const relPath of paths) {
+    const oldEntry = before.get(relPath);
+    const newEntry = after.get(relPath);
+    if (oldEntry && newEntry && oldEntry.sha256 === newEntry.sha256) continue;
+    const isPdf = relPath.toLowerCase().endsWith(".pdf");
+    if (oldEntry && !newEntry) {
+      const diff = oldEntry.text !== undefined
+        ? buildUnifiedDiff(relPath, oldEntry.text, "")
+        : { additions: 0, deletions: 0, diff: "" };
+      changes.push({
+        file: relPath,
+        status: "deleted",
+        beforeSha256: oldEntry.sha256,
+        afterSha256: "DELETED",
+        additions: diff.additions,
+        deletions: diff.deletions,
+        diff: diff.diff,
+        sizeBytes: 0,
+      });
+      continue;
+    }
+    if (!oldEntry && newEntry) {
+      if (isPdf) {
+        changes.push({
+          file: relPath,
+          status: "regenerated",
+          beforeSha256: "NONE",
+          afterSha256: newEntry.sha256,
+          additions: 0,
+          deletions: 0,
+          sizeBytes: newEntry.size,
+        });
+        continue;
+      }
+      const diff = newEntry.text !== undefined
+        ? buildUnifiedDiff(relPath, "", newEntry.text)
+        : { additions: 0, deletions: 0, diff: "" };
+      changes.push({
+        file: relPath,
+        status: "created",
+        beforeSha256: "NONE",
+        afterSha256: newEntry.sha256,
+        additions: diff.additions,
+        deletions: diff.deletions,
+        diff: diff.diff,
+        sizeBytes: newEntry.size,
+      });
+      continue;
+    }
+    if (oldEntry && newEntry) {
+      if (isPdf) {
+        changes.push({
+          file: relPath,
+          status: "regenerated",
+          beforeSha256: oldEntry.sha256,
+          afterSha256: newEntry.sha256,
+          additions: 0,
+          deletions: 0,
+          sizeBytes: newEntry.size,
+        });
+        continue;
+      }
+      const diff =
+        oldEntry.text !== undefined && newEntry.text !== undefined
+          ? buildUnifiedDiff(relPath, oldEntry.text, newEntry.text)
+          : { additions: 0, deletions: 0, diff: "" };
+      changes.push({
+        file: relPath,
+        status: "modified",
+        beforeSha256: oldEntry.sha256,
+        afterSha256: newEntry.sha256,
+        additions: diff.additions,
+        deletions: diff.deletions,
+        diff: diff.diff,
+        sizeBytes: newEntry.size,
+      });
+    }
+  }
+  return changes;
+}
+
 export function recordAuditEntry(input: AuditEntryInput, opts?: AuditStoreOptions): AuditRecordResult {
   const realDirectory = validateWorkspaceDir(input.directory);
   const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
   const messageId = typeof input.messageId === "string" ? input.messageId.trim() : "";
+  const turnIdRaw = typeof input.turnId === "string" ? input.turnId.trim() : "";
+  const turnId = turnIdRaw || undefined;
   if (!sessionId) throw new DocServiceError(400, "invalid_audit_input", "sessionId is required");
   if (!messageId) throw new DocServiceError(400, "invalid_audit_input", "messageId is required");
   const reasonRaw = typeof input.reasonForChange === "string" ? input.reasonForChange.trim() : "";
@@ -359,11 +692,16 @@ export function recordAuditEntry(input: AuditEntryInput, opts?: AuditStoreOption
 
   const root = auditRoot(opts?.storeDir);
   const ledger = readLedger(realDirectory, root);
+  const snapshotKey = turnId ? snapshotKeyFor(realDirectory, sessionId, turnId) : "";
 
   const existing = ledger.entries.find(
-    (entry) => entry.sessionId === sessionId && entry.messageId === messageId,
+    (entry) =>
+      entry.sessionId === sessionId &&
+      (entry.messageId === messageId ||
+        Boolean(turnId && (entry.turnId === turnId || entry.messageId === turnId))),
   );
   if (existing) {
+    if (snapshotKey) workspaceSnapshots.delete(snapshotKey);
     return {
       recorded: false,
       duplicate: true,
@@ -382,9 +720,31 @@ export function recordAuditEntry(input: AuditEntryInput, opts?: AuditStoreOption
   }
 
   const inputChanges = input.changes ?? [];
-  const changes = inputChanges.map((change) => normalizeAuditChange(change, realDirectory));
+  const snapshot = snapshotKey ? workspaceSnapshots.get(snapshotKey) : undefined;
+  let rawChanges: AuditChangeInput[] = inputChanges;
+  if (snapshot) {
+    const snapshotChanges = snapshotDeltaChanges(snapshot.files, scanWorkspaceFiles(realDirectory));
+    const snapshotPaths = new Set(
+      snapshotChanges
+        .map((change) => change.file ?? change.path ?? "")
+        .filter((value) => value.length > 0)
+        .map((value) => normalizeChangePath(value)),
+    );
+    const supplemental = inputChanges.filter((change) => {
+      const raw = typeof change.file === "string" ? change.file : typeof change.path === "string" ? change.path : "";
+      if (!raw) return true;
+      try {
+        return !snapshotPaths.has(normalizeChangePath(raw));
+      } catch {
+        return true;
+      }
+    });
+    rawChanges = [...snapshotChanges, ...supplemental];
+  }
+  const changes = rawChanges.map((change) => normalizeAuditChange(change, realDirectory));
   const withPdfs = appendRegeneratedPdfs(changes, realDirectory, input.turnStartedAtMs);
   if (withPdfs.length === 0) {
+    if (snapshotKey) workspaceSnapshots.delete(snapshotKey);
     return {
       recorded: false,
       skipped: true,
@@ -404,6 +764,13 @@ export function recordAuditEntry(input: AuditEntryInput, opts?: AuditStoreOption
     typeof input.executedBy === "string" && input.executedBy.trim().length > 0
       ? input.executedBy.trim()
       : DEFAULT_EXECUTOR;
+  let reviewedBy = normalizedReviewedBy(input.reviewedBy);
+  if (
+    /^\s*Execute the following plan from Plan mode:/i.test(reasonRaw) &&
+    !reviewedBy.some((item) => item.toLowerCase() === "elena (project director)")
+  ) {
+    reviewedBy = ["Elena (Project Director)", ...reviewedBy];
+  }
   const entryWithoutHash: Omit<AuditEntry, "entryHash"> = {
     sequence,
     id: crypto.randomUUID(),
@@ -411,9 +778,10 @@ export function recordAuditEntry(input: AuditEntryInput, opts?: AuditStoreOption
     projectDirectory: realDirectory,
     sessionId,
     messageId,
+    ...(turnId ? { turnId } : {}),
     approvedBy,
     executedBy,
-    reviewedBy: normalizedReviewedBy(input.reviewedBy),
+    reviewedBy,
     reasonForChange,
     changes: withPdfs,
     prevEntryHash,
@@ -426,6 +794,7 @@ export function recordAuditEntry(input: AuditEntryInput, opts?: AuditStoreOption
   ensureAuditRoot(root);
   const ledgerPath = ledgerPathFor(realDirectory, root);
   fs.appendFileSync(ledgerPath, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
+  if (snapshotKey) workspaceSnapshots.delete(snapshotKey);
   const integrity = verifyAuditEntries([...ledger.entries, entry]);
   return {
     recorded: true,

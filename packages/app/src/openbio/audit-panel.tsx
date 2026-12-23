@@ -1,4 +1,4 @@
-import { createEffect, createMemo, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { useParams } from "@solidjs/router"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
@@ -6,14 +6,22 @@ import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import {
+  captureAuditTurnSnapshot,
   createAuditRecordTracker,
+  filterAuditEntriesByDocument,
   formatAuditLedgerCsv,
   formatAuditReportMarkdown,
+  listAuditDocumentPaths,
   type AuditEntry,
   type AuditIntegrity,
   type AuditRecordChangePayload,
 } from "./audit-client"
-import { setAuditMode, useAuditHeaderState, useAuditState } from "./audit-state"
+import {
+  createOpenAuditTracker,
+  setAuditMode,
+  useAuditHeaderState,
+  useAuditState,
+} from "./audit-state"
 import { useOpenBioMode } from "./pair"
 import { isPlanFamilyAgent } from "./virtual-team"
 
@@ -101,6 +109,24 @@ export function OpenBioAuditPanel() {
   const params = useParams<{ id?: string }>()
   const state = useAuditState()
   const tracker = createAuditRecordTracker()
+  const openTracker = createOpenAuditTracker()
+  const [selectedDocument, setSelectedDocument] = createSignal("")
+  const snapshotPromises = new Map<string, Promise<unknown>>()
+  const snapshotStarted = new Set<string>()
+
+  const ensureTurnSnapshot = (directory: string, sessionID: string, turnId: string) => {
+    const key = `${directory}\u0000${sessionID}\u0000${turnId}`
+    const existing = snapshotPromises.get(key)
+    if (existing) return existing
+    if (!directory || !sessionID || !turnId) return Promise.resolve(undefined)
+    const promise = captureAuditTurnSnapshot({
+      directory,
+      sessionId: sessionID,
+      turnId,
+    }).catch(() => undefined)
+    snapshotPromises.set(key, promise)
+    return promise
+  }
 
   createEffect(() => {
     setAuditMode(openbio.mode())
@@ -116,6 +142,36 @@ export function OpenBioAuditPanel() {
   createEffect(() => {
     const mode = openbio.mode()
     const sessionID = params.id
+    if (!sessionID) return
+    const messages = sync().data.message[sessionID]
+    if (!messages) return
+    if (!openTracker.isPrimed(sessionID)) {
+      openTracker.prime(sessionID, messages.map((message) => message.id))
+    }
+    const idle = (sync().data.session_status?.[sessionID]?.type ?? "idle") === "idle"
+    for (const message of messages) {
+      if (message.role !== "assistant") continue
+      if (openTracker.isHistorical(sessionID, message.id)) continue
+      const completed = typeof message.time?.completed === "number" || idle
+      if (!completed) continue
+      const parts = sync().data.part[message.id] ?? []
+      const raw = parts
+        .filter(
+          (part): part is Extract<typeof part, { type: "text" }> =>
+            part.type === "text" && !part.synthetic && !part.ignored && typeof part.text === "string",
+        )
+        .map((part) => part.text)
+        .join("\n\n")
+      if (!raw.trim()) continue
+      if (openTracker.claim({ sessionID, messageID: message.id, completed: true, text: raw, mode })) {
+        state.open()
+      }
+    }
+  })
+
+  createEffect(() => {
+    const mode = openbio.mode()
+    const sessionID = params.id
     if (!sessionID || mode !== "agent") return
     const messages = sync().data.message[sessionID]
     if (!messages) return
@@ -124,6 +180,17 @@ export function OpenBioAuditPanel() {
     if (sessionAgent === "chat" || (sessionAgent && isPlanFamilyAgent(sessionAgent))) return
     if (!tracker.isPrimed(sessionID)) tracker.prime(sessionID, messages.map((message) => message.id))
     const idle = (sync().data.session_status?.[sessionID]?.type ?? "idle") === "idle"
+    const directory = sdk().directory
+    if (directory) {
+      for (const message of messages) {
+        if (message.role !== "user") continue
+        if (tracker.isHistorical(sessionID, message.id)) continue
+        const key = `${directory}\u0000${sessionID}\u0000${message.id}`
+        if (snapshotStarted.has(key)) continue
+        snapshotStarted.add(key)
+        void ensureTurnSnapshot(directory, sessionID, message.id)
+      }
+    }
 
     for (const message of messages) {
       if (message.role !== "assistant") continue
@@ -132,17 +199,6 @@ export function OpenBioAuditPanel() {
       if (tracker.isHistorical(sessionID, message.id)) continue
       const completed = typeof message.time?.completed === "number" || idle
       if (!completed) continue
-      if (
-        !tracker.claim({
-          sessionID,
-          messageID: message.id,
-          completed: true,
-          agent: "build",
-          mode,
-        })
-      ) {
-        continue
-      }
       const parentID = (message as { parentID?: string }).parentID
       const userMessage =
         (parentID ? messages.find((item) => item.id === parentID && item.role === "user") : undefined) ??
@@ -153,6 +209,19 @@ export function OpenBioAuditPanel() {
               item.role === "user" &&
               (item.time?.created ?? 0) <= (message.time?.created ?? Number.MAX_SAFE_INTEGER),
           )
+      const turnId = parentID ?? userMessage?.id ?? message.id
+      if (
+        !tracker.claim({
+          sessionID,
+          messageID: message.id,
+          turnID: turnId,
+          completed: true,
+          agent: "build",
+          mode,
+        })
+      ) {
+        continue
+      }
       const userParts = userMessage ? (sync().data.part[userMessage.id] ?? []) : []
       const userMessageText = userParts
         .filter(
@@ -162,7 +231,7 @@ export function OpenBioAuditPanel() {
         .map((part) => part.text)
         .join("\n")
       const turnStartedAtMs = userMessage?.time?.created ?? message.time?.created ?? Date.now()
-      const directory = sdk().directory
+      const turnDirectory = directory || sdk().directory
 
       void (async () => {
         let diffs: Array<{
@@ -205,14 +274,19 @@ export function OpenBioAuditPanel() {
           ]
         })
         try {
+          await ensureTurnSnapshot(turnDirectory, sessionID, turnId)
           await state.recordCompletedAgentTurn({
-            directory,
+            directory: turnDirectory,
             sessionId: sessionID,
             messageId: message.id,
+            turnId,
             userMessageText,
             changes,
             turnStartedAtMs,
           })
+          const snapshotKey = `${turnDirectory}\u0000${sessionID}\u0000${turnId}`
+          snapshotPromises.delete(snapshotKey)
+          snapshotStarted.delete(snapshotKey)
         } catch {
           // Audit capture is best-effort in the UI; the append-only ledger rejects invalid input.
         }
@@ -230,11 +304,14 @@ export function OpenBioAuditPanel() {
     onCleanup(() => window.removeEventListener("keydown", onKeyDown))
   })
 
+  const documentPaths = createMemo(() => listAuditDocumentPaths(state.entries()))
+
   const filteredEntries = createMemo(() => {
     const sorted = [...state.entries()].sort((a, b) => b.sequence - a.sequence)
+    const byDocument = filterAuditEntriesByDocument(sorted, selectedDocument())
     const query = state.searchQuery().trim().toLowerCase()
-    if (!query) return sorted
-    return sorted.filter((entry) => auditEntrySearchText(entry).includes(query))
+    if (!query) return byDocument
+    return byDocument.filter((entry) => auditEntrySearchText(entry).includes(query))
   })
 
   const integrityValid = () => state.error() === null && state.integrity()?.valid === true
@@ -257,7 +334,7 @@ export function OpenBioAuditPanel() {
 
   const exportReport = () => {
     const markdown = formatAuditReportMarkdown(
-      state.entries(),
+      filteredEntries(),
       state.integrity() ?? EMPTY_INTEGRITY,
       projectLabel(),
     )
@@ -265,7 +342,7 @@ export function OpenBioAuditPanel() {
   }
 
   const exportLedger = () => {
-    const csv = formatAuditLedgerCsv(state.entries())
+    const csv = formatAuditLedgerCsv(filteredEntries())
     downloadTextFile("openbio-audit-ledger.csv", csv, "text/csv;charset=utf-8")
   }
 
@@ -334,6 +411,18 @@ export function OpenBioAuditPanel() {
                 value={state.searchQuery()}
                 onInput={(event) => state.setSearchQuery(event.currentTarget.value)}
               />
+              <select
+                data-testid="openbio-audit-document-filter"
+                class="openbio-audit-input openbio-audit-document-filter"
+                aria-label={language.t("openbio.audit.documentFilterLabel")}
+                value={selectedDocument()}
+                onChange={(event) => setSelectedDocument(event.currentTarget.value)}
+              >
+                <option value="">{language.t("openbio.audit.allDocuments")}</option>
+                <For each={documentPaths()}>
+                  {(path) => <option value={path}>{path}</option>}
+                </For>
+              </select>
               <button
                 type="button"
                 data-testid="openbio-audit-refresh"

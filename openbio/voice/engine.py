@@ -55,7 +55,8 @@ DEFAULT_TTS_ENGINE = "piper"
 BIOTECH_INITIAL_PROMPT = (
     "FDA, EMA, Pre-IND, PIND, IND, BLA, NDA, 505(b)(2), 351(a), eCTD, CSR, IB, SAP, TFL, "
     "PK/PD, CMC, OPQ, BIMO, RWE, Duchenne muscular dystrophy, DMD, SMA, FSHD, BMD, "
-    "muscle fat fraction, pegylated IGF-1, Roche, testosterone, Sarcomed."
+    "muscle fat fraction, PEG-IGF-1, PEGylation, E. coli, solubilisation, solubilization, "
+    "refolding, purification, Testosterone Cypionate, Roche, testosterone, Sarcomed AB."
 )
 MAX_TTS_CHARS = 320
 TTS_CHUNK_PAUSE_SEC = 0.18

@@ -1,4 +1,5 @@
 import { parseDocContextMessage, stripOpenDocDirectives } from "./doc-client"
+export { OPEN_AUDIT_MARKER, hasOpenAuditMarker, stripOpenAuditMarker } from "./doc-client"
 import { parseVirtualTeamConsultMessage, VIRTUAL_TEAM_MEMBERS } from "./virtual-team"
 
 export type AuditChangeStatus = "created" | "modified" | "deleted" | "regenerated"
@@ -21,6 +22,7 @@ export type AuditEntry = {
   projectDirectory: string
   sessionId: string
   messageId: string
+  turnId?: string
   approvedBy: string
   executedBy: string
   reviewedBy: string[]
@@ -57,6 +59,7 @@ export type AuditRecordPayload = {
   directory: string
   sessionId: string
   messageId: string
+  turnId?: string
   approvedBy?: string
   executedBy?: string
   reviewedBy?: string[]
@@ -72,6 +75,15 @@ export type AuditRecordResponse = {
   reason?: string
   entry?: AuditEntry
   integrity: AuditIntegrity
+}
+
+export type AuditSnapshotResponse = {
+  ok: boolean
+  directory: string
+  sessionId: string
+  turnId: string
+  files: number
+  capturedAtUtc: string
 }
 
 export class AuditApiError extends Error {
@@ -215,6 +227,22 @@ export async function recordAuditEntry(
   return data as unknown as AuditRecordResponse
 }
 
+export async function captureAuditTurnSnapshot(
+  payload: { directory: string; sessionId: string; turnId: string },
+  signal?: AbortSignal,
+): Promise<AuditSnapshotResponse> {
+  const data = await auditFetch(auditApiUrl("/snapshot"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  })
+  if (data.ok !== true) {
+    throw new AuditApiError(502, "invalid_response", "Audit service returned a malformed snapshot response.")
+  }
+  return data as unknown as AuditSnapshotResponse
+}
+
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
@@ -230,6 +258,7 @@ export function extractAuditReasonAndReviewers(userMessageText: string): {
   if (doc) text = doc.userText
   text = stripOpenDocDirectives(text)
 
+  const isPlanHandoff = /^\s*Execute the following plan from Plan mode:/i.test(text)
   const cleaned = text
     .replace(/\[\[\s*OPEN_DOC\s*:[^\]\r\n]*?\]\]/gi, "")
     .replace(/\[\[\s*OPENBIO_DOC_CONTEXT\s*:[\s\S]*?\]\]/gi, "")
@@ -237,6 +266,10 @@ export function extractAuditReasonAndReviewers(userMessageText: string): {
     .replace(/^\s*Review what Agent completed\s*/i, "")
     .replace(/^\s*Files modified:\s*(?:\n|$)/i, "")
     .replace(/^\s*Please check for gaps, inconsistencies, or next steps:\s*/i, "")
+    .replace(
+      /^\s*Please confirm briefly whether everything looks right, or flag any substantive gaps or inconsistencies:\s*/i,
+      "",
+    )
     .replace(/\r\n?/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
@@ -258,6 +291,10 @@ export function extractAuditReasonAndReviewers(userMessageText: string): {
   matches.sort((a, b) => a.index - b.index || a.label.localeCompare(b.label))
   const reviewedBy: string[] = []
   const seen = new Set<string>()
+  if (isPlanHandoff) {
+    reviewedBy.push("Elena (Project Director)")
+    seen.add("elena (project director)")
+  }
   for (const item of matches) {
     const key = item.label.toLowerCase()
     if (seen.has(key)) continue
@@ -270,6 +307,7 @@ export function extractAuditReasonAndReviewers(userMessageText: string): {
 export type AuditTrackerClaimInput = {
   sessionID: string
   messageID: string
+  turnID?: string
   completed: boolean
   agent?: string
   mode?: "agent" | "plan" | "chat"
@@ -279,6 +317,7 @@ export function createAuditRecordTracker() {
   const primed = new Set<string>()
   const historical = new Map<string, Set<string>>()
   const claimed = new Map<string, Set<string>>()
+  const claimedTurns = new Map<string, Set<string>>()
 
   const ensure = (sessionID: string) => {
     if (!primed.has(sessionID)) {
@@ -316,8 +355,13 @@ export function createAuditRecordTracker() {
       if (seen.has(input.messageID)) return false
       const already = claimed.get(input.sessionID) ?? new Set<string>()
       if (already.has(input.messageID)) return false
+      const turnKey = input.turnID?.trim()
+      const turns = claimedTurns.get(input.sessionID) ?? new Set<string>()
+      if (turnKey && turns.has(turnKey)) return false
       already.add(input.messageID)
+      if (turnKey) turns.add(turnKey)
       claimed.set(input.sessionID, already)
+      claimedTurns.set(input.sessionID, turns)
       return true
     },
     reset(sessionID?: string) {
@@ -325,13 +369,42 @@ export function createAuditRecordTracker() {
         primed.delete(sessionID)
         historical.delete(sessionID)
         claimed.delete(sessionID)
+        claimedTurns.delete(sessionID)
         return
       }
       primed.clear()
       historical.clear()
       claimed.clear()
+      claimedTurns.clear()
     },
   }
+}
+
+export function listAuditDocumentPaths(entries: readonly AuditEntry[]): string[] {
+  const seen = new Set<string>()
+  const paths: string[] = []
+  for (const entry of entries) {
+    for (const change of entry.changes) {
+      const path = change.path?.trim()
+      if (!path) continue
+      const key = path.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      paths.push(path)
+    }
+  }
+  return paths.sort((a, b) => a.localeCompare(b))
+}
+
+export function filterAuditEntriesByDocument(
+  entries: readonly AuditEntry[],
+  documentPath: string,
+): AuditEntry[] {
+  const selected = documentPath.trim().toLowerCase()
+  if (!selected) return [...entries]
+  return entries.filter((entry) =>
+    entry.changes.some((change) => change.path.trim().toLowerCase() === selected),
+  )
 }
 
 function tableCell(value: string) {

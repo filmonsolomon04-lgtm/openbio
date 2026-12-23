@@ -47,6 +47,7 @@ import { requestVirtualTeamConsult } from "./virtual-team-state"
 import { VoiceBriefButton } from "./voice-brief-button"
 import { VoiceListenButton } from "./voice-listen-button"
 import { activeAgentId, activeAudioLevel, ensureVoiceStatus, speakMessage, stopSpeaking, voiceState } from "./voice-state"
+import { buildVoiceTranscriptionPrompt } from "./voice-client"
 
 type HuddleTab = "transcript" | "actions"
 
@@ -110,8 +111,17 @@ export function TeamHuddleView() {
     running: false,
     opening: false,
   })
+  const meetingVoicePrompt = () =>
+    buildVoiceTranscriptionPrompt({
+      topic: huddle.state.topic,
+      agenda: huddle.state.agenda,
+      teamMembers: ["director", ...huddle.state.roster].map(
+        (id) => getVirtualTeamMember(id)?.name ?? id,
+      ),
+    })
   const handsFree = createHandsFreeVoiceController({
     onAutoSendTranscript: (text) => handleHandsFreeTranscript(text),
+    prompt: meetingVoicePrompt,
   })
 
   let inputRef: HTMLTextAreaElement | undefined
@@ -989,6 +999,7 @@ export function TeamHuddleView() {
                     </button>
                     <VoiceBriefButton
                       disabled={ui.running || handsFree.active()}
+                      sttPrompt={meetingVoicePrompt}
                       onTranscript={(text) => {
                         setUi("inputText", ui.inputText ? `${ui.inputText} ${text}` : text)
                         inputRef?.focus()

@@ -62,7 +62,15 @@ if missing:
     print("missing agents: %s" % ",".join(missing))
     raise SystemExit(0)
 
-bad_model = [name for name in vt if agents[name].get("model") != "opencode-go/glm-5.3"]
+expected_model = "opencode-go/deepseek-v4.1-flash"
+all_agents = ["build", "plan", "chat", *vt]
+missing_default = [name for name in all_agents if name not in agents or not isinstance(agents[name], dict)]
+if missing_default:
+    print("missing agents: %s" % ",".join(missing_default))
+    raise SystemExit(0)
+bad_model = [name for name in all_agents if agents[name].get("model") != expected_model]
+if config.get("model") != expected_model:
+    bad_model.append("(top-level model)")
 if bad_model:
     print("wrong model: %s" % ",".join(bad_model))
     raise SystemExit(0)
@@ -86,9 +94,9 @@ print("ok")
 PY
 )
 if [ "$config_row" = "ok" ]; then
-  pass "openbio/opencode.jsonc parses cleanly and defines all 11 Virtual Team agents with opencode-go/glm-5.3"
+  pass "openbio/opencode.jsonc parses cleanly and defines all 11 Virtual Team agents plus build/plan/chat with opencode-go/deepseek-v4.1-flash"
 else
-  fail "openbio/opencode.jsonc parses cleanly and defines all 11 Virtual Team agents with opencode-go/glm-5.3 (${config_row:-no result})"
+  fail "openbio/opencode.jsonc parses cleanly and defines all 11 Virtual Team agents plus build/plan/chat with opencode-go/deepseek-v4.1-flash (${config_row:-no result})"
 fi
 
 # Ensure the live OpenBio server on 127.0.0.1:4096 uses openbio/opencode.jsonc and the isolated openbio-store.

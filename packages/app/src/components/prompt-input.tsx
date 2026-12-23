@@ -79,7 +79,7 @@ import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
-import { VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
+import { VoiceAutoSendButton, VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { useOpenBioMode } from "@/openbio/pair"
 import { wrapMessageWithDocContext } from "@/openbio/doc-client"
 import { consumePromptDocContext } from "@/openbio/doc-state"
@@ -1480,6 +1480,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       setCursorPosition(editorRef, cursor)
     })
   }
+
+  const autoSendTranscript = (transcript: string) => {
+    const text = transcript.trim()
+    if (!text) return
+    appendTranscript(text)
+    queueMicrotask(() => void handleSubmit(new Event("submit")))
+  }
   return (
     <div class="relative size-full flex flex-col gap-0">
       {(promptReady(), null)}
@@ -1669,7 +1676,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </Button>
               </TooltipKeybind>
               <span class="openbio-voice-composer-controls">
-                <VoiceBriefButton disabled={store.mode !== "normal"} onTranscript={appendTranscript} />
+                <VoiceBriefButton
+                  disabled={store.mode !== "normal"}
+                  onTranscript={appendTranscript}
+                  onAutoSend={autoSendTranscript}
+                />
+                <VoiceAutoSendButton />
                 <Show when={openbio.mode() === "plan" || openbio.mode() === "chat"}>
                   <VoiceAutoSpeakButton />
                 </Show>

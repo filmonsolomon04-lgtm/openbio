@@ -608,7 +608,7 @@ export class VoiceWorkerClient {
     });
   }
 
-  async transcribeAudio(data: Uint8Array, extension: string): Promise<TranscribeResult> {
+  async transcribeAudio(data: Uint8Array, extension: string, prompt?: string): Promise<TranscribeResult> {
     const normalizedExtension = extension.toLowerCase();
     if (!SAFE_AUDIO_EXTENSIONS.has(normalizedExtension)) {
       throw new VoiceRequestError(`Unsupported audio extension: ${extension}`);
@@ -623,9 +623,10 @@ export class VoiceWorkerClient {
       const inputPath = path.join(TMP_DIR, `stt-${randomUUID()}${normalizedExtension}`);
       try {
         fs.writeFileSync(inputPath, data);
-        const response = await this.requestUnlocked<Record<string, unknown>>("transcribe", {
-          input: inputPath,
-        });
+        const fields: Record<string, unknown> = { input: inputPath };
+        const initialPrompt = typeof prompt === "string" ? prompt.trim() : "";
+        if (initialPrompt) fields.initial_prompt = initialPrompt;
+        const response = await this.requestUnlocked<Record<string, unknown>>("transcribe", fields);
         if (response.ok !== true) {
           throw new VoiceRequestError(
             typeof response.error === "string" ? response.error : "Voice transcription failed",

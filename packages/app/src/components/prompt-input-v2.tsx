@@ -40,7 +40,7 @@ import {
   requestPromptFocus,
 } from "@/openbio/virtual-team-state"
 import { OpenBioConsultChip } from "@/openbio/virtual-team-drawer"
-import { VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
+import { VoiceAutoSendButton, VoiceAutoSpeakButton, VoiceBriefButton } from "@/openbio/voice-brief-button"
 import { MEETING_RECORDING_MARKER } from "@/openbio/meeting-minutes"
 import { showToast } from "@/utils/toast"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@opencode-ai/session-ui/v2/prompt-input"
@@ -92,6 +92,13 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
     props.controller.restoreFocus(cursor)
   }
 
+  const autoSendTranscript = (transcript: string) => {
+    const text = transcript.trim()
+    if (!text) return
+    appendTranscript(text)
+    queueMicrotask(() => props.controller.submit())
+  }
+
   return (
     <div class="flex flex-col gap-3" data-component="openbio-composer" data-openbio-mode={mode()}>
       <OpenBioModeToggle controller={props.controller.openbio} />
@@ -108,7 +115,8 @@ export function PromptInputV2Composer(props: PromptInputV2ComposerProps) {
         attachShortcut={command.keybind("file.attach")}
         leadingControl={
           <span class="openbio-voice-composer-controls">
-            <VoiceBriefButton onTranscript={appendTranscript} />
+            <VoiceBriefButton onTranscript={appendTranscript} onAutoSend={autoSendTranscript} />
+            <VoiceAutoSendButton />
             <Show when={mode() === "plan" || mode() === "chat"}>
               <VoiceAutoSpeakButton />
             </Show>
