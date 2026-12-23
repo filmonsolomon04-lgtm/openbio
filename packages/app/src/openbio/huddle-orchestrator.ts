@@ -1,4 +1,5 @@
 import { parseSpecialistActionItems, type SpecialistActionItem } from "./meeting-minutes"
+import { detectDirectAddressee, parseHuddleDirectives } from "./huddle-directives"
 import {
   extractHuddleActionItems,
   isMockAgencyMode,
@@ -376,9 +377,12 @@ export function buildHuddleTurnPrompt(input: BuildHuddleTurnPromptInput): string
 export type ChairDirective = {
   text: string
   nextSpeaker: VirtualTeamId | null
+  nextSpeakerExplicit: boolean
   keepSilent: boolean
   facts: string[]
   openQuestions: string[]
+  decisions: string[]
+  actions: string[]
   readyForWrapup: boolean
 }
 
@@ -527,71 +531,22 @@ export function buildChairRoutingPrompt(input: BuildChairRoutingPromptInput): st
   )
 }
 
-function parseDirectiveValue(raw: string) {
-  return raw.replace(/\*\*/g, "").replace(/^["'`]+|["'`]+$/g, "").trim()
-}
-
 export function parseChairDirective(
   rawText: string,
   allowedSpecialists: readonly HuddleSpecialistInput[] | readonly VirtualTeamId[] = [],
 ): ChairDirective {
-  const allowedIds = new Set(resolveSpecialists(allowedSpecialists).map((member) => member.id))
-  const visibleLines: string[] = []
-  const facts: string[] = []
-  const openQuestions: string[] = []
-  const speakers: VirtualTeamId[] = []
-  let readyForWrapup = false
-  let keepSilent = false
-  const directive =
-    /^\s*(?:[-*•]\s*)?\**\s*(NEXT_SPEAKER|FACT|OPEN|READY_FOR_WRAPUP|KEEP_SILENT|CHAIR_SPEAK)\s*:\s*\**\s*(.*?)\s*$/i
-  for (const line of (rawText ?? "").split(/\r?\n/)) {
-    const match = line.match(directive)
-    if (!match) {
-      visibleLines.push(line)
-      continue
-    }
-    const key = match[1]!.toUpperCase()
-    const value = parseDirectiveValue(match[2] ?? "")
-    if (key === "FACT") {
-      if (value) facts.push(value)
-      continue
-    }
-    if (key === "OPEN") {
-      if (value) openQuestions.push(value)
-      continue
-    }
-    if (key === "READY_FOR_WRAPUP") {
-      if (/^(true|yes|1)$/i.test(value)) readyForWrapup = true
-      continue
-    }
-    if (key === "KEEP_SILENT") {
-      keepSilent = /^(true|yes|1)$/i.test(value)
-      continue
-    }
-    if (key === "CHAIR_SPEAK") {
-      if (/^(false|no|0)$/i.test(value)) keepSilent = true
-      if (/^(true|yes|1)$/i.test(value)) keepSilent = false
-      continue
-    }
-    if (key === "NEXT_SPEAKER" && value && value.toLowerCase() !== "none") {
-      for (const token of value.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean)) {
-        if (allowedIds.has(token as VirtualTeamId) && !speakers.includes(token as VirtualTeamId)) {
-          speakers.push(token as VirtualTeamId)
-        }
-      }
-    }
-  }
-  const nextSpeaker = readyForWrapup ? null : (speakers[0] ?? null)
+  const allowedIds = resolveSpecialists(allowedSpecialists).map((member) => member.id)
+  const parsed = parseHuddleDirectives(rawText, allowedIds)
   return {
-    text: visibleLines
-      .join("\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim(),
-    nextSpeaker,
-    keepSilent,
-    facts: mergeHuddleTextList([], facts),
-    openQuestions: mergeHuddleTextList([], openQuestions),
-    readyForWrapup,
+    text: parsed.text,
+    nextSpeaker: parsed.nextSpeaker,
+    nextSpeakerExplicit: parsed.nextSpeakerExplicit,
+    keepSilent: parsed.keepSilent,
+    facts: parsed.facts,
+    openQuestions: parsed.openQuestions,
+    decisions: parsed.decisions,
+    actions: parsed.actions,
+    readyForWrapup: parsed.readyForWrapup,
   }
 }
 
@@ -929,99 +884,111 @@ type SpeakerRunnerContext = {
   signal?: AbortSignal
 }
 
-type SpeakerTurnResult =
-  | { kind: "ok"; text: string; entry: HuddleTranscriptEntry }
-  | { kind: "silent"; text: string }
+type SpeakerLlmResult =
+  | { kind: "ok"; rawText: string }
   | { kind: "cancelled" }
   | { kind: "error"; error: string }
 
-async function runSpeakerTurn(
+type SpeakerLlmHandle = {
+  promise: Promise<SpeakerLlmResult>
+  abort: () => void
+}
+
+function launchSpeakerLlm(
   ctx: SpeakerRunnerContext,
   input: {
     member: VirtualTeamMember
     prompt: string
     isWrapUp: boolean
     index: number
-    transform?: (rawText: string) => string
-    silent?: (transformedText: string) => boolean
   },
-): Promise<SpeakerTurnResult> {
-  const { member, isWrapUp, index } = input
-  if (ctx.signal?.aborted) return { kind: "cancelled" }
-  ctx.onActiveAgent?.(member.id)
-  ctx.onTurnState?.(member.id, "thinking")
-
-  let reply = ""
-  try {
-    reply = await ctx.executeTurn({
-      specialist: member,
-      prompt: input.prompt,
-      isWrapUp,
-      index,
-      signal: ctx.signal,
-    })
-  } catch (error) {
-    if (isAbortLike(error, ctx.signal)) {
-      ctx.onTurnState?.(member.id, "idle")
-      return { kind: "cancelled" }
-    }
-    const failure = errorMessage(error)
-    ctx.onTurnState?.(member.id, "idle")
-    ctx.onError?.(failure)
-    return { kind: "error", error: failure }
+): SpeakerLlmHandle {
+  const controller = new AbortController()
+  const parentSignal = ctx.signal
+  const onParentAbort = () => controller.abort()
+  if (parentSignal) {
+    if (parentSignal.aborted) controller.abort()
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true })
   }
-
-  if (ctx.signal?.aborted) {
-    ctx.onTurnState?.(member.id, "idle")
-    return { kind: "cancelled" }
-  }
-
-  const raw = (reply ?? "").trim()
-  const text = (input.transform ? input.transform(raw) : raw).trim()
-  if (input.silent?.(text)) {
-    ctx.onTurnState?.(member.id, "idle")
-    return { kind: "silent", text }
-  }
-  if (!text) {
-    const failure = `${member.name} returned an empty reply.`
-    ctx.onTurnState?.(member.id, "idle")
-    ctx.onError?.(failure)
-    return { kind: "error", error: failure }
-  }
-
-  const entry: HuddleTranscriptEntry = {
-    id: ctx.createId(),
-    role: "specialist",
-    agentId: member.id,
-    speakerName: member.name,
-    text,
-    timestamp: ctx.now(),
-    status: "complete",
-  }
-  ctx.onEntry?.(entry)
-
-  if (ctx.audioEnabled !== false && ctx.speakTurn) {
-    ctx.onTurnState?.(member.id, "speaking")
+  const detach = () => parentSignal?.removeEventListener("abort", onParentAbort)
+  const promise = (async (): Promise<SpeakerLlmResult> => {
     try {
-      await ctx.speakTurn({ specialist: member, entry, text, isWrapUp, signal: ctx.signal })
+      const reply = await ctx.executeTurn({
+        specialist: input.member,
+        prompt: input.prompt,
+        isWrapUp: input.isWrapUp,
+        index: input.index,
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted || parentSignal?.aborted) return { kind: "cancelled" }
+      return { kind: "ok", rawText: (reply ?? "").trim() }
     } catch (error) {
-      if (isAbortLike(error, ctx.signal)) {
-        ctx.onTurnState?.(member.id, "spoken")
+      if (isAbortLike(error, controller.signal) || isAbortLike(error, parentSignal)) {
         return { kind: "cancelled" }
       }
-      const failure = errorMessage(error)
-      ctx.onTurnState?.(member.id, "idle")
-      ctx.onError?.(failure)
-      return { kind: "error", error: failure }
+      return { kind: "error", error: errorMessage(error) }
+    } finally {
+      detach()
     }
-    if (ctx.signal?.aborted) {
-      ctx.onTurnState?.(member.id, "spoken")
-      return { kind: "cancelled" }
-    }
+  })()
+  return {
+    promise,
+    abort: () => {
+      controller.abort()
+      detach()
+    },
   }
+}
 
-  ctx.onTurnState?.(member.id, "spoken")
-  return { kind: "ok", text, entry }
+function actionsFromDirectiveValues(
+  values: readonly string[],
+  defaultAgentId: VirtualTeamId | undefined,
+  startIndex: number,
+): SpecialistActionItem[] {
+  const items: SpecialistActionItem[] = []
+  for (const raw of values) {
+    const value = raw.trim()
+    if (!value) continue
+    const parsed = parseSpecialistActionItems(`- ${value}`)
+    if (parsed.length > 0) {
+      items.push(...parsed)
+      continue
+    }
+    if (!defaultAgentId) continue
+    const member = getVirtualTeamMember(defaultAgentId)
+    if (!member) continue
+    const clean = value.replace(/\*\*/g, "").replace(/\s+/g, " ").trim()
+    if (!clean) continue
+    items.push({
+      id: `action-${startIndex + items.length + 1}`,
+      agentId: member.id,
+      specialistName: member.name,
+      priority: "Medium",
+      title: clean,
+      detail: clean,
+      suggestedPrompt: clean,
+    })
+  }
+  return items
+}
+
+function mergeTurnActionItems(
+  existing: readonly SpecialistActionItem[],
+  turnText: string,
+  directive: ChairDirective,
+  defaultAgentId: VirtualTeamId | undefined,
+  mode: HuddleMode,
+): SpecialistActionItem[] {
+  const extracted = extractHuddleActionItems(turnText)
+  const directiveItems = actionsFromDirectiveValues(
+    directive.actions,
+    defaultAgentId,
+    existing.length + extracted.length,
+  )
+  const incoming = [...extracted, ...directiveItems]
+  if (incoming.length === 0) return [...existing]
+  const merged = mergeSpecialistActionItems(existing, incoming)
+  return isMockAgencyMode(mode) ? sortSpecialistActionItemsByPriority(merged) : merged
 }
 
 export type RunChairOpeningInput = {
@@ -1061,9 +1028,12 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
   const emptyDirective: ChairDirective = {
     text: "",
     nextSpeaker: null,
+    nextSpeakerExplicit: false,
     keepSilent: false,
     facts: [],
     openQuestions: [],
+    decisions: [],
+    actions: [],
     readyForWrapup: false,
   }
   if (!validation.ok) {
@@ -1096,8 +1066,24 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
   const entries: HuddleTranscriptEntry[] = []
   let actionItems: SpecialistActionItem[] = []
   let directive = emptyDirective
+  let cancelled = false
+  let failure: string | undefined
 
-  const directorTurn = await runSpeakerTurn(ctx, {
+  const finish = (): RunChairOpeningResult => {
+    input.onActiveAgent?.(null)
+    return {
+      cancelled,
+      entries,
+      directive,
+      nextSpeaker: directive.nextSpeaker,
+      actionItems,
+      ...(failure ? { error: failure } : {}),
+    }
+  }
+
+  input.onActiveAgent?.(director.id)
+  input.onTurnState?.(director.id, "thinking")
+  const directorHandle = launchSpeakerLlm(ctx, {
     member: director,
     prompt: buildChairOpeningPrompt({
       mode,
@@ -1108,82 +1094,164 @@ export async function runChairOpening(input: RunChairOpeningInput): Promise<RunC
     }),
     isWrapUp: false,
     index: 0,
-    transform: (rawText) => {
-      directive = parseChairDirective(rawText, specialists)
-      return directive.text || "Let's open the call and hear what you're working on."
-    },
   })
-  if (directorTurn.kind === "cancelled") {
-    input.onActiveAgent?.(null)
-    return { cancelled: true, entries, directive, nextSpeaker: null, actionItems }
+  const directorResult = await directorHandle.promise
+  if (directorResult.kind === "cancelled" || input.signal?.aborted) {
+    input.onTurnState?.(director.id, "idle")
+    cancelled = true
+    return finish()
   }
-  if (directorTurn.kind === "error") {
-    input.onActiveAgent?.(null)
-    return { cancelled: false, entries, directive, nextSpeaker: null, actionItems, error: directorTurn.error }
+  if (directorResult.kind === "error") {
+    failure = directorResult.error
+    input.onTurnState?.(director.id, "idle")
+    input.onError?.(failure)
+    return finish()
   }
-  if (directorTurn.kind === "silent") {
-    input.onActiveAgent?.(null)
-    return { cancelled: false, entries, directive, nextSpeaker: directive.nextSpeaker, actionItems }
-  }
-  entries.push(directorTurn.entry)
+
+  directive = parseChairDirective(directorResult.rawText, specialists)
+  const directorText = directive.text || "Let's open the call and hear what you're working on."
   input.onDirective?.(directive)
+  const directorEntry: HuddleTranscriptEntry = {
+    id: createId(),
+    role: "specialist",
+    agentId: director.id,
+    speakerName: director.name,
+    text: directorText,
+    timestamp: now(),
+    status: "complete",
+  }
+  entries.push(directorEntry)
+  input.onEntry?.(directorEntry)
+  actionItems = mergeTurnActionItems(actionItems, directorText, directive, undefined, mode)
+  if (actionItems.length > 0) input.onActionItems?.(actionItems)
 
   let nextSpeaker = directive.nextSpeaker
-  if (nextSpeaker) {
-    const target = specialists.find((member) => member.id === nextSpeaker)
-    if (!target) {
-      nextSpeaker = null
-    } else {
-      const specialistTurn = await runSpeakerTurn(ctx, {
+  const target = nextSpeaker ? specialists.find((member) => member.id === nextSpeaker) : undefined
+  if (!target) nextSpeaker = null
+  let prefetched: { member: VirtualTeamMember; handle: SpeakerLlmHandle } | null = null
+  if (target) {
+    const discoveredFacts = mergeHuddleTextList([], [...directive.facts, ...directive.decisions])
+    const prompt = buildDiscoverySpecialistPrompt({
+      mode,
+      roundType,
+      topic: input.topic,
+      agenda: input.agenda,
+      specialist: target,
+      userMessage: input.topic,
+      chairLeadIn: directorText,
+      priorTurns: [...(input.priorTurns ?? []), ...entries],
+      discoveredFacts,
+    })
+    prefetched = {
+      member: target,
+      handle: launchSpeakerLlm(ctx, {
         member: target,
-        prompt: buildDiscoverySpecialistPrompt({
-          mode,
-          roundType,
-          topic: input.topic,
-          agenda: input.agenda,
-          specialist: target,
-          userMessage: input.topic,
-          chairLeadIn: directorTurn.text,
-          priorTurns: [...(input.priorTurns ?? []), ...entries],
-          discoveredFacts: directive.facts,
-        }),
+        prompt,
         isWrapUp: false,
         index: 1,
-      })
-      if (specialistTurn.kind === "cancelled" || specialistTurn.kind === "silent") {
-        input.onActiveAgent?.(null)
-        return {
-          cancelled: specialistTurn.kind === "cancelled",
-          entries,
-          directive,
-          nextSpeaker,
-          actionItems,
-        }
-      }
-      if (specialistTurn.kind === "error") {
-        input.onActiveAgent?.(null)
-        return {
-          cancelled: false,
-          entries,
-          directive,
-          nextSpeaker,
-          actionItems,
-          error: specialistTurn.error,
-        }
-      }
-      entries.push(specialistTurn.entry)
-      const parsed = extractHuddleActionItems(specialistTurn.text)
-      if (parsed.length > 0) {
-        actionItems = isMockAgencyMode(mode)
-          ? sortSpecialistActionItemsByPriority(parsed)
-          : parsed
-        input.onActionItems?.(actionItems)
-      }
+      }),
     }
   }
 
-  input.onActiveAgent?.(null)
-  return { cancelled: false, entries, directive, nextSpeaker, actionItems }
+  if (input.audioEnabled !== false && input.speakTurn) {
+    input.onTurnState?.(director.id, "speaking")
+    try {
+      await input.speakTurn({
+        specialist: director,
+        entry: directorEntry,
+        text: directorText,
+        isWrapUp: false,
+        signal: input.signal,
+      })
+    } catch (error) {
+      prefetched?.handle.abort()
+      if (isAbortLike(error, input.signal)) {
+        input.onTurnState?.(director.id, "spoken")
+        cancelled = true
+        return finish()
+      }
+      failure = errorMessage(error)
+      input.onTurnState?.(director.id, "idle")
+      input.onError?.(failure)
+      return finish()
+    }
+    if (input.signal?.aborted) {
+      prefetched?.handle.abort()
+      input.onTurnState?.(director.id, "spoken")
+      cancelled = true
+      return finish()
+    }
+  }
+  input.onTurnState?.(director.id, "spoken")
+
+  if (prefetched) {
+    input.onActiveAgent?.(prefetched.member.id)
+    input.onTurnState?.(prefetched.member.id, "thinking")
+    const specialistResult = await prefetched.handle.promise
+    if (specialistResult.kind === "cancelled" || input.signal?.aborted) {
+      input.onTurnState?.(prefetched.member.id, "idle")
+      cancelled = true
+      return finish()
+    }
+    if (specialistResult.kind === "error") {
+      failure = specialistResult.error
+      input.onTurnState?.(prefetched.member.id, "idle")
+      input.onError?.(failure)
+      return finish()
+    }
+    const specialistDirective = parseChairDirective(specialistResult.rawText, specialists)
+    const specialistText = specialistDirective.text
+    if (!specialistText) {
+      failure = `${prefetched.member.name} returned an empty reply.`
+      input.onTurnState?.(prefetched.member.id, "idle")
+      input.onError?.(failure)
+      return finish()
+    }
+    const specialistEntry: HuddleTranscriptEntry = {
+      id: createId(),
+      role: "specialist",
+      agentId: prefetched.member.id,
+      speakerName: prefetched.member.name,
+      text: specialistText,
+      timestamp: now(),
+      status: "complete",
+    }
+    entries.push(specialistEntry)
+    input.onEntry?.(specialistEntry)
+    actionItems = mergeTurnActionItems(
+      actionItems,
+      specialistText,
+      specialistDirective,
+      prefetched.member.id,
+      mode,
+    )
+    if (actionItems.length > 0) input.onActionItems?.(actionItems)
+    if (input.audioEnabled !== false && input.speakTurn) {
+      input.onTurnState?.(prefetched.member.id, "speaking")
+      try {
+        await input.speakTurn({
+          specialist: prefetched.member,
+          entry: specialistEntry,
+          text: specialistText,
+          isWrapUp: false,
+          signal: input.signal,
+        })
+      } catch (error) {
+        if (isAbortLike(error, input.signal)) {
+          input.onTurnState?.(prefetched.member.id, "spoken")
+          cancelled = true
+          return finish()
+        }
+        failure = errorMessage(error)
+        input.onTurnState?.(prefetched.member.id, "idle")
+        input.onError?.(failure)
+        return finish()
+      }
+    }
+    input.onTurnState?.(prefetched.member.id, "spoken")
+  }
+
+  return finish()
 }
 
 export type RunDiscoveryBeatInput = {
@@ -1236,9 +1304,12 @@ export async function runDiscoveryBeat(
   const emptyDirective: ChairDirective = {
     text: "",
     nextSpeaker: null,
+    nextSpeakerExplicit: false,
     keepSilent: false,
     facts: [],
     openQuestions: [],
+    decisions: [],
+    actions: [],
     readyForWrapup: false,
   }
   const priorFacts = [...(input.discoveredFacts ?? [])]
@@ -1257,6 +1328,7 @@ export async function runDiscoveryBeat(
       error: validation.error,
     }
   }
+
   const specialists = getVirtualTeamMembers(validation.ids)
   const director = getVirtualTeamMember("director") ?? getVirtualTeamMember("sophie-reg")!
   const mode = input.mode ?? "strategy"
@@ -1276,145 +1348,258 @@ export async function runDiscoveryBeat(
   const entries: HuddleTranscriptEntry[] = []
   let actionItems: SpecialistActionItem[] = []
   let directive = emptyDirective
+  let hasDirective = false
+  let directiveEmitted = false
+  let facts = [...priorFacts]
+  let openQuestions = [...priorOpen]
+  let lastNextSpeaker: VirtualTeamId | null = null
+  let readyForWrapup = false
+  let cancelled = false
+  let failure: string | undefined
 
-  const resolveNextSpeaker = () => {
-    const candidate =
-      directive.nextSpeaker ?? (directive.keepSilent ? (input.activeSpecialistId ?? null) : null)
-    if (!candidate) return null
-    return specialists.some((member) => member.id === candidate) ? candidate : null
+  const finish = (): RunDiscoveryBeatResult => {
+    input.onActiveAgent?.(null)
+    return {
+      cancelled,
+      entries,
+      directive,
+      nextSpeaker: lastNextSpeaker,
+      facts,
+      openQuestions,
+      readyForWrapup,
+      actionItems,
+      ...(failure ? { error: failure } : {}),
+    }
   }
 
-  const chairTurn = await runSpeakerTurn(ctx, {
-    member: director,
-    prompt: buildChairRoutingPrompt({
+  type QueuedTurn = {
+    member: VirtualTeamMember
+    prompt: string
+    isWrapUp: boolean
+    index: number
+    isChair: boolean
+    handle: SpeakerLlmHandle
+  }
+
+  const abortQueued = (turn: QueuedTurn | null) => {
+    turn?.handle.abort()
+  }
+
+  const direct = detectDirectAddressee(input.userMessage, ["director", ...specialists.map((m) => m.id)])
+  const directSpecialist =
+    direct && direct !== "director"
+      ? specialists.find((member) => member.id === direct)
+      : undefined
+
+  const buildSpecialistPrompt = (
+    member: VirtualTeamMember,
+    options: { leadIn?: string; includeEntries?: boolean } = {},
+  ) =>
+    buildDiscoverySpecialistPrompt({
       mode,
       roundType,
       topic: input.topic,
       agenda: input.agenda,
-      specialists,
+      specialist: member,
       userMessage: input.userMessage,
-      priorTurns: input.priorTurns,
-      discoveredFacts: priorFacts,
-      openQuestions: priorOpen,
-      beatCount: input.beatCount ?? 0,
-      activeSpecialistId: input.activeSpecialistId ?? null,
-    }),
+      chairLeadIn: options.leadIn,
+      priorTurns: [...(input.priorTurns ?? []), ...(options.includeEntries === false ? [] : entries)],
+      discoveredFacts: facts,
+    })
+
+  const initialMember = directSpecialist ?? director
+  const initialPrompt = directSpecialist
+    ? buildSpecialistPrompt(directSpecialist)
+    : buildChairRoutingPrompt({
+        mode,
+        roundType,
+        topic: input.topic,
+        agenda: input.agenda,
+        specialists,
+        userMessage: input.userMessage,
+        priorTurns: input.priorTurns,
+        discoveredFacts: facts,
+        openQuestions,
+        beatCount: input.beatCount ?? 0,
+        activeSpecialistId: input.activeSpecialistId ?? null,
+      })
+  let current: QueuedTurn | null = {
+    member: initialMember,
+    prompt: initialPrompt,
     isWrapUp: false,
     index: 0,
-    transform: (rawText) => {
-      directive = parseChairDirective(rawText, specialists)
-      return directive.text || (directive.keepSilent ? "" : "Thanks — let's keep going.")
-    },
-    silent: () => directive.keepSilent && resolveNextSpeaker() !== null,
-  })
-  if (chairTurn.kind === "cancelled") {
-    input.onActiveAgent?.(null)
-    return {
-      cancelled: true,
-      entries,
-      directive,
-      nextSpeaker: null,
-      facts: priorFacts,
-      openQuestions: priorOpen,
-      readyForWrapup: false,
-      actionItems,
-    }
+    isChair: !directSpecialist,
+    handle: launchSpeakerLlm(ctx, {
+      member: initialMember,
+      prompt: initialPrompt,
+      isWrapUp: false,
+      index: 0,
+    }),
   }
-  if (chairTurn.kind === "error") {
-    input.onActiveAgent?.(null)
-    return {
-      cancelled: false,
-      entries,
-      directive,
-      nextSpeaker: null,
-      facts: priorFacts,
-      openQuestions: priorOpen,
-      readyForWrapup: false,
-      actionItems,
-      error: chairTurn.error,
-    }
-  }
-  const chairSilent = chairTurn.kind === "silent"
-  const chairSpokenText = chairSilent ? "" : chairTurn.text
-  if (!chairSilent) entries.push(chairTurn.entry)
-  const facts = mergeHuddleTextList(priorFacts, directive.facts)
-  const openQuestions = mergeHuddleTextList(priorOpen, directive.openQuestions)
-  input.onDirective?.(directive)
-  if (directive.facts.length > 0) input.onFacts?.(directive.facts)
-  if (directive.openQuestions.length > 0) input.onOpenQuestions?.(directive.openQuestions)
-  if (directive.readyForWrapup) input.onReadyForWrapUp?.(true)
+  const visited = new Set<VirtualTeamId>()
 
-  let nextSpeaker = resolveNextSpeaker()
-  if (nextSpeaker) {
-    const target = specialists.find((member) => member.id === nextSpeaker)
-    if (!target) {
-      nextSpeaker = null
-    } else {
-      const specialistTurn = await runSpeakerTurn(ctx, {
-        member: target,
-        prompt: buildDiscoverySpecialistPrompt({
-          mode,
-          roundType,
-          topic: input.topic,
-          agenda: input.agenda,
-          specialist: target,
-          userMessage: input.userMessage,
-          chairLeadIn: chairSpokenText || undefined,
-          priorTurns: [...(input.priorTurns ?? []), ...entries],
-          discoveredFacts: facts,
-        }),
-        isWrapUp: false,
-        index: 1,
-      })
-      if (specialistTurn.kind === "cancelled" || specialistTurn.kind === "silent") {
-        input.onActiveAgent?.(null)
-        return {
-          cancelled: specialistTurn.kind === "cancelled",
-          entries,
-          directive,
-          nextSpeaker,
-          facts,
-          openQuestions,
-          readyForWrapup: directive.readyForWrapup,
-          actionItems,
+  while (current && !cancelled && !failure) {
+    const activeTurn: QueuedTurn = current
+    const member: VirtualTeamMember = activeTurn.member
+    const isChair: boolean = activeTurn.isChair
+    visited.add(member.id)
+    input.onActiveAgent?.(member.id)
+    input.onTurnState?.(member.id, "thinking")
+    const llmResult = await activeTurn.handle.promise
+    if (llmResult.kind === "cancelled" || input.signal?.aborted) {
+      input.onTurnState?.(member.id, "idle")
+      cancelled = true
+      break
+    }
+    if (llmResult.kind === "error") {
+      failure = llmResult.error
+      input.onTurnState?.(member.id, "idle")
+      input.onError?.(failure)
+      break
+    }
+
+    const parsed = parseChairDirective(llmResult.rawText, specialists)
+    if (!hasDirective || isChair) {
+      directive = parsed
+      hasDirective = true
+    }
+    const combinedFacts = [...parsed.facts, ...parsed.decisions]
+    if (combinedFacts.length > 0) facts = mergeHuddleTextList(facts, combinedFacts)
+    if (parsed.openQuestions.length > 0) {
+      openQuestions = mergeHuddleTextList(openQuestions, parsed.openQuestions)
+    }
+    if (parsed.readyForWrapup) readyForWrapup = true
+
+    if (isChair || !directiveEmitted) {
+      input.onDirective?.(parsed)
+      directiveEmitted = true
+    }
+    if (combinedFacts.length > 0) input.onFacts?.(combinedFacts)
+    if (parsed.openQuestions.length > 0) input.onOpenQuestions?.(parsed.openQuestions)
+    if (parsed.readyForWrapup) input.onReadyForWrapUp?.(true)
+
+    let candidate: VirtualTeamId | null = parsed.nextSpeaker
+    if (isChair && !candidate && parsed.keepSilent) candidate = input.activeSpecialistId ?? null
+    if (candidate && !specialists.some((item) => item.id === candidate)) candidate = null
+    if (isChair) {
+      lastNextSpeaker = candidate
+    } else if (parsed.nextSpeakerExplicit) {
+      lastNextSpeaker = parsed.nextSpeaker
+    }
+
+    const chairSilent = isChair && parsed.keepSilent && candidate !== null
+    let visibleText = parsed.text
+    if (!chairSilent && !visibleText) {
+      if (isChair) {
+        visibleText = "Thanks — let's keep going."
+      } else {
+        failure = `${member.name} returned an empty reply.`
+        input.onTurnState?.(member.id, "idle")
+        input.onError?.(failure)
+        break
+      }
+    }
+
+    let entry: HuddleTranscriptEntry | undefined
+    if (!chairSilent) {
+      entry = {
+        id: createId(),
+        role: "specialist",
+        agentId: member.id,
+        speakerName: member.name,
+        text: visibleText,
+        timestamp: now(),
+        status: "complete",
+      }
+      entries.push(entry)
+      input.onEntry?.(entry)
+    }
+
+    const defaultActionAgent =
+      member.id !== "director" ? member.id : (candidate ?? input.activeSpecialistId ?? undefined)
+    const nextActionItems = mergeTurnActionItems(
+      actionItems,
+      visibleText,
+      parsed,
+      defaultActionAgent,
+      mode,
+    )
+    if (nextActionItems.length !== actionItems.length) {
+      actionItems = nextActionItems
+      input.onActionItems?.(actionItems)
+    }
+
+    const chainCandidate: VirtualTeamId | null =
+      candidate && candidate !== member.id && !visited.has(candidate) && !parsed.readyForWrapup
+        ? candidate
+        : null
+    let prefetched: QueuedTurn | null = null
+    if (chainCandidate) {
+      const target: VirtualTeamMember | undefined = specialists.find((item) => item.id === chainCandidate)
+      if (target) {
+        const prompt = buildSpecialistPrompt(target, {
+          leadIn: isChair && !chairSilent ? visibleText : undefined,
+        })
+        const index: number = activeTurn.index + 1
+        prefetched = {
+          member: target,
+          prompt,
+          isWrapUp: false,
+          index,
+          isChair: false,
+          handle: launchSpeakerLlm(ctx, {
+            member: target,
+            prompt,
+            isWrapUp: false,
+            index,
+          }),
         }
       }
-      if (specialistTurn.kind === "error") {
-        input.onActiveAgent?.(null)
-        return {
-          cancelled: false,
-          entries,
-          directive,
-          nextSpeaker,
-          facts,
-          openQuestions,
-          readyForWrapup: directive.readyForWrapup,
-          actionItems,
-          error: specialistTurn.error,
+    }
+
+    if (!chairSilent && input.audioEnabled !== false && input.speakTurn && entry) {
+      input.onTurnState?.(member.id, "speaking")
+      try {
+        await input.speakTurn({
+          specialist: member,
+          entry,
+          text: visibleText,
+          isWrapUp: activeTurn.isWrapUp,
+          signal: input.signal,
+        })
+      } catch (error) {
+        abortQueued(prefetched)
+        if (isAbortLike(error, input.signal)) {
+          input.onTurnState?.(member.id, "spoken")
+          cancelled = true
+          break
         }
+        failure = errorMessage(error)
+        input.onTurnState?.(member.id, "idle")
+        input.onError?.(failure)
+        break
       }
-      entries.push(specialistTurn.entry)
-      const parsed = extractHuddleActionItems(specialistTurn.text)
-      if (parsed.length > 0) {
-        actionItems = isMockAgencyMode(mode)
-          ? sortSpecialistActionItemsByPriority(parsed)
-          : parsed
-        input.onActionItems?.(actionItems)
+      if (input.signal?.aborted) {
+        abortQueued(prefetched)
+        input.onTurnState?.(member.id, "spoken")
+        cancelled = true
+        break
       }
     }
+    if (input.signal?.aborted) {
+      abortQueued(prefetched)
+      cancelled = true
+      break
+    }
+    input.onTurnState?.(member.id, chairSilent ? "idle" : "spoken")
+    if (prefetched) {
+      current = prefetched
+      continue
+    }
+    current = null
   }
 
-  input.onActiveAgent?.(null)
-  return {
-    cancelled: false,
-    entries,
-    directive,
-    nextSpeaker,
-    facts,
-    openQuestions,
-    readyForWrapup: directive.readyForWrapup,
-    actionItems,
-  }
+  return finish()
 }
 
 export type RunWrapUpPlanInput = {
@@ -1474,7 +1659,9 @@ export async function runWrapUpPlan(input: RunWrapUpPlanInput): Promise<RunWrapU
     signal: input.signal,
   }
   const entries: HuddleTranscriptEntry[] = []
-  const turn = await runSpeakerTurn(ctx, {
+  input.onActiveAgent?.(director.id)
+  input.onTurnState?.(director.id, "thinking")
+  const handle = launchSpeakerLlm(ctx, {
     member: director,
     prompt: buildWrapUpPlanPrompt({
       mode,
@@ -1489,29 +1676,72 @@ export async function runWrapUpPlan(input: RunWrapUpPlanInput): Promise<RunWrapU
     isWrapUp: true,
     index: 0,
   })
-  if (turn.kind === "cancelled") {
+  const result = await handle.promise
+  if (result.kind === "cancelled" || input.signal?.aborted) {
+    input.onTurnState?.(director.id, "idle")
     input.onActiveAgent?.(null)
     return { cancelled: true, entries, actionItems, wrapUpPlan: "" }
   }
-  if (turn.kind === "error") {
+  if (result.kind === "error") {
+    input.onTurnState?.(director.id, "idle")
     input.onActiveAgent?.(null)
-    return { cancelled: false, entries, actionItems, wrapUpPlan: "", error: turn.error }
+    return { cancelled: false, entries, actionItems, wrapUpPlan: "", error: result.error }
   }
-  if (turn.kind === "silent") {
+  const parsedDirective = parseChairDirective(result.rawText, specialists)
+  const text = parsedDirective.text
+  if (!text) {
+    input.onTurnState?.(director.id, "idle")
     input.onActiveAgent?.(null)
-    return { cancelled: false, entries, actionItems, wrapUpPlan: "", error: "Meeting chair returned no visible reply." }
+    return {
+      cancelled: false,
+      entries,
+      actionItems,
+      wrapUpPlan: "",
+      error: "Meeting chair returned no visible reply.",
+    }
   }
-  entries.push(turn.entry)
-  const parsed = extractHuddleActionItems(turn.text)
-  if (parsed.length > 0) {
-    const merged = mergeSpecialistActionItems(actionItems, parsed)
-    actionItems = isMockAgencyMode(mode)
-      ? sortSpecialistActionItemsByPriority(merged)
-      : merged
-    input.onActionItems?.(actionItems)
+  const entry: HuddleTranscriptEntry = {
+    id: createId(),
+    role: "specialist",
+    agentId: director.id,
+    speakerName: director.name,
+    text,
+    timestamp: now(),
+    status: "complete",
   }
+  entries.push(entry)
+  input.onEntry?.(entry)
+  actionItems = mergeTurnActionItems(actionItems, text, parsedDirective, undefined, mode)
+  if (actionItems.length > 0) input.onActionItems?.(actionItems)
+  if (input.audioEnabled !== false && input.speakTurn) {
+    input.onTurnState?.(director.id, "speaking")
+    try {
+      await input.speakTurn({
+        specialist: director,
+        entry,
+        text,
+        isWrapUp: true,
+        signal: input.signal,
+      })
+    } catch (error) {
+      if (isAbortLike(error, input.signal)) {
+        input.onTurnState?.(director.id, "spoken")
+        input.onActiveAgent?.(null)
+        return { cancelled: true, entries, actionItems, wrapUpPlan: "" }
+      }
+      input.onTurnState?.(director.id, "idle")
+      input.onActiveAgent?.(null)
+      return { cancelled: false, entries, actionItems, wrapUpPlan: "", error: errorMessage(error) }
+    }
+  }
+  if (input.signal?.aborted) {
+    input.onTurnState?.(director.id, "spoken")
+    input.onActiveAgent?.(null)
+    return { cancelled: true, entries, actionItems, wrapUpPlan: "" }
+  }
+  input.onTurnState?.(director.id, "spoken")
   input.onActiveAgent?.(null)
-  return { cancelled: false, entries, actionItems, wrapUpPlan: turn.text }
+  return { cancelled: false, entries, actionItems, wrapUpPlan: text }
 }
 
 export function buildHuddleActionPrompt(item: SpecialistActionItem) {

@@ -572,3 +572,30 @@ describe("voice filename and readiness-marker speech safety", () => {
     expect(initialsChunks[0]).not.toContain("Next.")
   })
 })
+
+describe("voice TTS strips Team Meeting control tags", () => {
+  test("never speaks FACT, OPEN, DECISION, ACTION, NEXT_SPEAKER, or other internal directives", () => {
+    const cleaned = cleanTextForSpeech(
+      [
+        "Let's lock the CMC plan first.",
+        "FACT: CMC is Phase 1",
+        "OPEN: Stability package",
+        "DECISION: Use Module 3",
+        "ACTION: Confirm stability summary",
+        "NEXT_SPEAKER: none",
+      ].join("\n"),
+    )
+    expect(cleaned).not.toContain("FACT:")
+    expect(cleaned).not.toContain("OPEN:")
+    expect(cleaned).not.toContain("DECISION:")
+    expect(cleaned).not.toContain("ACTION:")
+    expect(cleaned).not.toContain("NEXT_SPEAKER")
+    expect(cleaned).toBe("Let's lock the C M C plan first.")
+
+    const inline = cleanTextForSpeech(
+      "Thanks, that helps. fact: CMC is Phase 1 next_speaker: sophie-reg",
+    )
+    expect(inline).not.toMatch(/fact:|next_speaker:|sophie-reg/i)
+    expect(inline).toContain("Thanks, that helps.")
+  })
+})

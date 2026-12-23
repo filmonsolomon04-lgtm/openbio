@@ -540,6 +540,12 @@ Bun.serve({
       return jsonResponse({ ok: false, error: "Not found" }, 404);
     }
 
+    // Never let an unmatched OpenBio API path fall through to the SPA HTML
+    // fallback or the backend proxy. Every /api/openbio/* response is JSON.
+    if (url.pathname === "/api/openbio" || url.pathname.startsWith("/api/openbio/")) {
+      return jsonResponse({ error: "not_found", message: "Not found" }, 404);
+    }
+
     const relPath = url.pathname === "/" ? "/index.html" : url.pathname;
     const safePath = path.resolve(distDir, "." + relPath);
 

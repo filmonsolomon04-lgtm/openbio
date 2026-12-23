@@ -81,6 +81,7 @@ import {
 } from "@/openbio/meeting-minutes"
 import { MeetingRecordingUserBubble } from "@/openbio/meeting-recording-bubble"
 import { parseHuddlePromptMessage } from "@/openbio/huddle-orchestrator"
+import { stripHuddleControlDirectives } from "@/openbio/huddle-directives"
 import { parseDocContextMessage, stripOpenDocDirectives } from "@/openbio/doc-client"
 import { OpenBioDocMessageChip } from "@/openbio/doc-attachment"
 import { autoSpeak, autoSpeakAgentIdFor, createAutoSpeakTracker, speakMessage } from "@/openbio/voice-state"
@@ -1276,7 +1277,7 @@ export function MessageTimeline(props: {
       if (!current || !currentMessage || currentMessage.role !== "assistant" || current.type !== "text") {
         return current
       }
-      const text = stripOpenDocDirectives(current.text ?? "")
+      const text = stripHuddleControlDirectives(stripOpenDocDirectives(current.text ?? ""))
       if (text === current.text) return current
       return { ...current, text }
     })

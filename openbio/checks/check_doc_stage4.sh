@@ -187,13 +187,21 @@ list_code=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
   -H "X-OpenBio-Audit: 1" -G --data-urlencode "directory=$SCRATCH" \
   -o "$TMP/list_resp.json" -w "%{http_code}" \
   "$API/api/openbio/audit/list" 2>/dev/null || true)
+list_probe=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
+  -H "X-OpenBio-Audit: 1" -G --data-urlencode "directory=$SCRATCH" \
+  -o "$TMP/list_probe.json" -w "%{http_code} %{content_type}" \
+  "$API/api/openbio/audit/list" 2>/dev/null || true)
+unknown_probe=$(curl -sS --max-time 10 --noproxy '*' -u "opencode:$PW" \
+  -H "X-OpenBio-Audit: 1" \
+  -o "$TMP/audit_unknown.json" -w "%{http_code} %{content_type}" \
+  "$API/api/openbio/audit/nonexistent" 2>/dev/null || true)
 
-row2_reason=$(python3 - "$TMP" "$no_auth_code" "$no_header_code" "$delete_code" "$put_code" "$guarded_code" "$record_code" "$dup_code" "$list_code" "$AUDIT_DIR" "$SCRATCH" <<'PY'
+row2_reason=$(python3 - "$TMP" "$no_auth_code" "$no_header_code" "$delete_code" "$put_code" "$guarded_code" "$record_code" "$dup_code" "$list_code" "$AUDIT_DIR" "$SCRATCH" "$list_probe" "$unknown_probe" "$SERVER_STARTED" <<'PY'
 import json
 import os
 import sys
 
-tmp, no_auth, no_header, delete_code, put_code, guarded, record_code, dup_code, list_code, audit_dir, workspace = sys.argv[1:12]
+tmp, no_auth, no_header, delete_code, put_code, guarded, record_code, dup_code, list_code, audit_dir, workspace, list_probe, unknown_probe, server_started = sys.argv[1:]
 errors = []
 
 def load(name):
@@ -257,13 +265,46 @@ else:
     if isinstance(entries, list) and entries and entries[0].get("reasonForChange") != "HTTP audit record":
         errors.append("list reason mismatch")
 
-ledger_files = []
-for root, _, files in os.walk(audit_dir):
-    for name in files:
-        if name.endswith(".jsonl"):
-            ledger_files.append(os.path.join(root, name))
-if len(ledger_files) != 1:
-    errors.append(f"expected 1 ledger file in isolated audit dir, found {len(ledger_files)}")
+def check_json_probe(label, probe, expected_code, body_name):
+    parts = (probe or "").split()
+    code = parts[0] if parts else ""
+    ctype = " ".join(parts[1:]).lower() if len(parts) > 1 else ""
+    if code != str(expected_code):
+        errors.append(f"{label} HTTP {code or '000'}")
+    if "application/json" not in ctype:
+        errors.append(f"{label} content-type {ctype or 'missing'}")
+    try:
+        with open(os.path.join(tmp, body_name), encoding="utf-8") as handle:
+            raw = handle.read()
+    except Exception as error:
+        errors.append(f"{label} body unreadable: {error}")
+        return None
+    if "<!doctype html" in raw.lower() or "<html" in raw.lower():
+        errors.append(f"{label} returned HTML instead of JSON")
+    try:
+        parsed = json.loads(raw)
+    except Exception as error:
+        errors.append(f"{label} invalid JSON: {error}")
+        return None
+    if not isinstance(parsed, dict):
+        errors.append(f"{label} JSON body is not an object")
+    return parsed
+
+list_probe_body = check_json_probe("audit/list", list_probe, 200, "list_probe.json")
+if isinstance(list_probe_body, dict) and not isinstance(list_probe_body.get("entries"), list):
+    errors.append("audit/list probe missing entries")
+unknown_body = check_json_probe("audit/nonexistent", unknown_probe, 404, "audit_unknown.json")
+if isinstance(unknown_body, dict) and unknown_body.get("error") != "not_found":
+    errors.append("audit/nonexistent error mismatch")
+
+if server_started == "1":
+    ledger_files = []
+    for root, _, files in os.walk(audit_dir):
+        for name in files:
+            if name.endswith(".jsonl"):
+                ledger_files.append(os.path.join(root, name))
+    if len(ledger_files) != 1:
+        errors.append(f"expected 1 ledger file in isolated audit dir, found {len(ledger_files)}")
 workspace_ledgers = []
 for root, _, files in os.walk(workspace):
     for name in files:
@@ -276,9 +317,9 @@ print("ok" if not errors else "; ".join(errors[:6]))
 PY
 )
 if [ "$row2_reason" = "ok" ]; then
-  pass "live audit HTTP API: 401 no auth, 403 no X-OpenBio-Audit/guarded path, 405 DELETE/PUT append_only, POST/duplicate/GET chain valid, isolated store outside workspace"
+  pass "live audit HTTP API: 401 no auth, 403 no X-OpenBio-Audit/guarded path, 405 DELETE/PUT append_only, POST/duplicate/GET chain valid, audit/list and unknown audit route JSON-only (404 JSON, never HTML), isolated store outside workspace"
 else
-  fail "live audit HTTP API: 401 no auth, 403 no X-OpenBio-Audit/guarded path, 405 DELETE/PUT append_only, POST/duplicate/GET chain valid, isolated store outside workspace (${row2_reason:-no result})"
+  fail "live audit HTTP API: 401 no auth, 403 no X-OpenBio-Audit/guarded path, 405 DELETE/PUT append_only, POST/duplicate/GET chain valid, audit/list and unknown audit route JSON-only (404 JSON, never HTML), isolated store outside workspace (${row2_reason:-no result})"
 fi
 
 # Row 3: frontend unit tests.

@@ -33,6 +33,7 @@ import {
   type HuddleTurnExecution,
 } from "./huddle-orchestrator"
 import { getVirtualTeamMember } from "./virtual-team"
+import { detectDirectAddressee, stripHuddleControlDirectives } from "./huddle-directives"
 import { parseSpecialistActionItems } from "./meeting-minutes"
 
 const sophie = getVirtualTeamMember("sophie-reg")!
@@ -1369,5 +1370,278 @@ describe("huddle action item merging", () => {
 
     const unchanged = mergeSpecialistActionItems(merged, duplicateAndNew)
     expect(unchanged).toHaveLength(2)
+  })
+})
+
+describe("huddle control directive hygiene and direct addressing", () => {
+  const roster = ["sophie-reg", "jenny-md", "bob-biostats", "marcus-cmc"] as const
+
+  test("parses FACT, OPEN, DECISION, ACTION, and NEXT_SPEAKER case-insensitively on lines and inline", () => {
+    const parsed = parseChairDirective(
+      [
+        "We should confirm the CMC plan first. fact: CMC is Phase 1",
+        "OPEN: Which stability package anchors Module 3?",
+        "decision: Use the overall survival endpoint",
+        "ACTION: Confirm Module 3 stability summary",
+        "next_speaker: sophie-reg",
+      ].join("\n"),
+      roster,
+    )
+    expect(parsed.text).toBe("We should confirm the CMC plan first.")
+    expect(parsed.facts).toEqual(["CMC is Phase 1"])
+    expect(parsed.openQuestions).toEqual(["Which stability package anchors Module 3?"])
+    expect(parsed.decisions).toEqual(["Use the overall survival endpoint"])
+    expect(parsed.actions).toEqual(["Confirm Module 3 stability summary"])
+    expect(parsed.nextSpeaker).toBe("sophie-reg")
+    expect(parsed.nextSpeakerExplicit).toBe(true)
+    for (const tag of ["fact:", "open:", "decision:", "action:", "next_speaker:"]) {
+      expect(parsed.text.toLowerCase()).not.toContain(tag)
+    }
+
+    const inline = parseChairDirective(
+      "Thanks, that helps. FACT: Asset is PEG IGF-1 OPEN: CMC release specs DECISION: Move to Type C ACTION: Draft briefing NEXT_SPEAKER: none",
+      roster,
+    )
+    expect(inline.text).toBe("Thanks, that helps.")
+    expect(inline.facts).toEqual(["Asset is PEG IGF-1"])
+    expect(inline.openQuestions).toEqual(["CMC release specs"])
+    expect(inline.decisions).toEqual(["Move to Type C"])
+    expect(inline.actions).toEqual(["Draft briefing"])
+    expect(inline.nextSpeaker).toBeNull()
+    expect(inline.nextSpeakerExplicit).toBe(true)
+    expect(stripHuddleControlDirectives("Clean prose.\nFACT: Hidden\nNEXT_SPEAKER: none")).toBe("Clean prose.")
+  })
+
+  test("specialist replies update internal state while entries and TTS stay clean", async () => {
+    const executed: string[] = []
+    const entries: HuddleTranscriptEntry[] = []
+    const facts: string[] = []
+    const openQuestions: string[] = []
+    const actionItems: string[] = []
+    const beat = await runDiscoveryBeat({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      userMessage: "Marcus, what do you think?",
+      createId: () => "clean-tag-entry",
+      executeTurn: async (turn) => {
+        executed.push(turn.specialist.id)
+        return [
+          "Let's lock the CMC plan first.",
+          "FACT: CMC is Phase 1",
+          "OPEN: Stability package",
+          "DECISION: Use Module 3",
+          "ACTION: Confirm stability summary",
+          "NEXT_SPEAKER: none",
+        ].join("\n")
+      },
+      onEntry: (entry) => entries.push(entry),
+      onFacts: (items) => facts.push(...items),
+      onOpenQuestions: (items) => openQuestions.push(...items),
+      onActionItems: (items) => actionItems.push(...items.map((item) => item.title)),
+    })
+    expect(beat.error).toBeUndefined()
+    expect(executed).toEqual(["marcus-cmc"])
+    expect(entries).toHaveLength(1)
+    expect(entries[0]!.text).toBe("Let's lock the CMC plan first.")
+    expect(beat.facts).toEqual(["CMC is Phase 1", "Use Module 3"])
+    expect(facts).toEqual(["CMC is Phase 1", "Use Module 3"])
+    expect(openQuestions).toEqual(["Stability package"])
+    expect(actionItems).toContain("Confirm stability summary")
+    expect(beat.nextSpeaker).toBeNull()
+    for (const text of [entries[0]!.text, beat.directive.text, beat.actionItems.map((item) => item.title).join(" ")]) {
+      expect(text).not.toMatch(/FACT:|OPEN:|DECISION:|ACTION:|NEXT_SPEAKER:/i)
+    }
+  })
+
+  test("specialist NEXT_SPEAKER handoff chains to another active specialist and keeps prose clean", async () => {
+    const executed: string[] = []
+    const entries: HuddleTranscriptEntry[] = []
+    const beat = await runDiscoveryBeat({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      userMessage: "Marcus, what do you think?",
+      createId: (() => {
+        let id = 0
+        return () => `handoff-${++id}`
+      })(),
+      executeTurn: async (turn) => {
+        executed.push(turn.specialist.id)
+        if (turn.specialist.id === "marcus-cmc") {
+          return "CMC is on track.\nFACT: Module 3 ready\nNEXT_SPEAKER: sophie-reg"
+        }
+        return "Sophie agrees on the regulatory path."
+      },
+      onEntry: (entry) => entries.push(entry),
+    })
+    expect(beat.error).toBeUndefined()
+    expect(executed).toEqual(["marcus-cmc", "sophie-reg"])
+    expect(entries.map((entry) => entry.agentId)).toEqual(["marcus-cmc", "sophie-reg"])
+    expect(entries[0]!.text).toBe("CMC is on track.")
+    expect(entries[1]!.text).toBe("Sophie agrees on the regulatory path.")
+    expect(beat.nextSpeaker).toBe("sophie-reg")
+    expect(entries.map((entry) => entry.text).join(" ")).not.toContain("NEXT_SPEAKER")
+  })
+
+  test("detects direct specialist addressees with STT variants, speaker-room filtering, and Elena fallback", () => {
+    const active = ["director", ...roster] as const
+    expect(detectDirectAddressee("Marcus, what do you think?", active)).toBe("marcus-cmc")
+    expect(detectDirectAddressee("what do you think so fee?", active)).toBe("sophie-reg")
+    expect(detectDirectAddressee("Sofy, can you clarify?", active)).toBe("sophie-reg")
+    expect(detectDirectAddressee("Elena, what should we do next?", active)).toBe("director")
+    expect(detectDirectAddressee("What do you think?", active)).toBeNull()
+    expect(detectDirectAddressee("Hannah, what do you think?", active)).toBeNull()
+    expect(detectDirectAddressee("Marcus and Sophie, what do you think?", active)).toBeNull()
+    expect(detectDirectAddressee("Elena, what does Marcus think?", active)).toBeNull()
+  })
+
+  test("routes direct specialist questions straight to the addressed speaker and keeps Elena for unaddressed or Elena turns", async () => {
+    async function firstSpeaker(message: string) {
+      const executed: string[] = []
+      await runDiscoveryBeat({
+        topic: "Phase 1/2 PIND Strategy Review",
+        roster,
+        userMessage: message,
+        executeTurn: async (turn) => {
+          executed.push(turn.specialist.id)
+          return "Short reply."
+        },
+      })
+      return executed
+    }
+    expect(await firstSpeaker("Marcus, what do you think?")).toEqual(["marcus-cmc"])
+    expect(await firstSpeaker("what do you think so fee?")).toEqual(["sophie-reg"])
+    expect(await firstSpeaker("Elena, what should we do next?")).toEqual(["director"])
+    expect(await firstSpeaker("We have a Phase 1 asset and want a pre-IND briefing.")).toEqual([
+      "director",
+    ])
+    expect(await firstSpeaker("Hannah, what do you think?")).toEqual(["director"])
+  })
+
+  test("prefetches the next speaker's LLM reply while the current speaker is still playing TTS", async () => {
+    type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
+    const deferred = <T,>(): Deferred<T> => {
+      let resolve!: (value: T) => void
+      const promise = new Promise<T>((res) => {
+        resolve = res
+      })
+      return { promise, resolve }
+    }
+    const waitFor = async (condition: () => boolean) => {
+      const started = Date.now()
+      while (!condition()) {
+        if (Date.now() - started > 2000) throw new Error("timed out waiting for huddle prefetch")
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+    }
+    const executed: string[] = []
+    const entries: string[] = []
+    const spoken: string[] = []
+    const llm = new Map<string, Deferred<string>>()
+    const speech = new Map<string, Deferred<void>>()
+    let id = 0
+    const beatPromise = runDiscoveryBeat({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      userMessage: "We have a Phase 1 program.",
+      createId: () => `prefetch-${++id}`,
+      executeTurn: async (turn) => {
+        executed.push(turn.specialist.id)
+        const pending = deferred<string>()
+        llm.set(turn.specialist.id, pending)
+        return await pending.promise
+      },
+      speakTurn: async ({ specialist }) => {
+        spoken.push(`start:${specialist.id}`)
+        const pending = deferred<void>()
+        speech.set(specialist.id, pending)
+        await pending.promise
+        spoken.push(`end:${specialist.id}`)
+      },
+      onEntry: (entry) => entries.push(entry.agentId!),
+    })
+
+    await waitFor(() => executed.includes("director"))
+    llm.get("director")!.resolve("Thanks — let's bring in Marcus.\nNEXT_SPEAKER: marcus-cmc")
+    await waitFor(() => spoken.includes("start:director") && executed.includes("marcus-cmc"))
+    // Marcus's request has already started while Elena is still speaking, but his reply is buffered.
+    expect(entries).toEqual(["director"])
+    expect(spoken).toEqual(["start:director"])
+    llm.get("marcus-cmc")!.resolve("What is in the Module 3 package?\nNEXT_SPEAKER: sophie-reg")
+    speech.get("director")!.resolve()
+    await waitFor(() => spoken.includes("start:marcus-cmc"))
+    expect(entries).toEqual(["director", "marcus-cmc"])
+    await waitFor(() => executed.includes("sophie-reg"))
+    expect(entries).toEqual(["director", "marcus-cmc"])
+    llm.get("sophie-reg")!.resolve("Sophie will cover the regulatory path.")
+    speech.get("marcus-cmc")!.resolve()
+    await waitFor(() => spoken.includes("start:sophie-reg"))
+    expect(entries).toEqual(["director", "marcus-cmc", "sophie-reg"])
+    speech.get("sophie-reg")!.resolve()
+    const result = await beatPromise
+    expect(result.cancelled).toBe(false)
+    expect(result.error).toBeUndefined()
+    expect(executed).toEqual(["director", "marcus-cmc", "sophie-reg"])
+    expect(spoken).toEqual([
+      "start:director",
+      "end:director",
+      "start:marcus-cmc",
+      "end:marcus-cmc",
+      "start:sophie-reg",
+      "end:sophie-reg",
+    ])
+  })
+
+  test("aborts and discards a prefetched reply when the turn is interrupted", async () => {
+    type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
+    const deferred = <T,>(): Deferred<T> => {
+      let resolve!: (value: T) => void
+      const promise = new Promise<T>((res) => {
+        resolve = res
+      })
+      return { promise, resolve }
+    }
+    const waitFor = async (condition: () => boolean) => {
+      const started = Date.now()
+      while (!condition()) {
+        if (Date.now() - started > 2000) throw new Error("timed out waiting for huddle abort")
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+    }
+    const abort = new AbortController()
+    const executed: string[] = []
+    const entries: string[] = []
+    const signals = new Map<string, AbortSignal>()
+    const directorLlm = deferred<string>()
+    const marcusLlm = deferred<string>()
+    const directorSpeech = deferred<void>()
+    const beatPromise = runDiscoveryBeat({
+      topic: "Phase 1/2 PIND Strategy Review",
+      roster,
+      userMessage: "We have a Phase 1 program.",
+      signal: abort.signal,
+      createId: () => "abort-entry",
+      executeTurn: async (turn) => {
+        executed.push(turn.specialist.id)
+        if (turn.signal) signals.set(turn.specialist.id, turn.signal)
+        return await (turn.specialist.id === "director" ? directorLlm.promise : marcusLlm.promise)
+      },
+      speakTurn: async ({ specialist }) => {
+        if (specialist.id === "director") await directorSpeech.promise
+      },
+      onEntry: (entry) => entries.push(entry.agentId!),
+    })
+    directorLlm.resolve("Thanks — let's bring in Marcus.\nNEXT_SPEAKER: marcus-cmc")
+    await waitFor(() => executed.includes("marcus-cmc"))
+    expect(entries).toEqual(["director"])
+    abort.abort()
+    expect(signals.get("marcus-cmc")?.aborted).toBe(true)
+    // A stale prefetched reply resolving after the interruption must never be displayed.
+    marcusLlm.resolve("Stale prefetched reply.\nNEXT_SPEAKER: sophie-reg")
+    directorSpeech.resolve()
+    const result = await beatPromise
+    expect(result.cancelled).toBe(true)
+    expect(entries).toEqual(["director"])
+    expect(result.entries.map((entry) => entry.agentId)).toEqual(["director"])
+    expect(executed).not.toContain("sophie-reg")
   })
 })

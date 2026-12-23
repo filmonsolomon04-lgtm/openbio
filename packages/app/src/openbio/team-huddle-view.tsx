@@ -28,6 +28,7 @@ import {
   type HuddleTranscriptEntry,
 } from "./huddle-state"
 import { createHandsFreeVoiceController, type HandsFreeNotice, type VadState } from "./huddle-vad"
+import { stripHuddleControlDirectives } from "./huddle-directives"
 import {
   formatHuddleMinutesMarkdown,
   runChairOpening,
@@ -115,6 +116,7 @@ export function TeamHuddleView() {
 
   let inputRef: HTMLTextAreaElement | undefined
   let roundAbort: AbortController | null = null
+  let roundGeneration = 0
   let wasOpen = false
 
   const projectName = createMemo(() => {
@@ -145,10 +147,15 @@ export function TeamHuddleView() {
   )
 
   const stopRound = () => {
+    roundGeneration += 1
     const abort = roundAbort
     roundAbort = null
     abort?.abort()
     stopSpeaking()
+    huddle.setActiveAgent(null)
+    settleTileStates()
+    if (huddle.state.status === "running_turn" && panel.open()) huddle.setStatus("active")
+    setUi({ running: false, opening: false })
   }
 
   const interruptAndSpeak = () => {
@@ -237,7 +244,7 @@ export function TeamHuddleView() {
     void speakMessage({
       key: `huddle-replay:${agentId}:${latest.id}`,
       agentId,
-      text: latest.text,
+      text: stripHuddleControlDirectives(latest.text),
       firstMaxChars: 140,
     })
   }
@@ -378,9 +385,12 @@ export function TeamHuddleView() {
   }) => speakMessage({ key: entry.id, agentId: specialist.id, text, firstMaxChars: 140 })
 
   const handleEntry = (entry: HuddleTranscriptEntry) => {
-    huddle.addEntry(entry)
-    if (entry.role === "specialist" && entry.agentId && entry.agentId !== "director") {
-      huddle.setActiveSpecialist(entry.agentId)
+    const clean = entry.role === "specialist"
+      ? { ...entry, text: stripHuddleControlDirectives(entry.text) }
+      : entry
+    huddle.addEntry(clean)
+    if (clean.role === "specialist" && clean.agentId && clean.agentId !== "director") {
+      huddle.setActiveSpecialist(clean.agentId)
     }
   }
 
@@ -391,8 +401,11 @@ export function TeamHuddleView() {
     huddle.setStatus("running_turn")
     huddle.setActiveAgent("director")
     huddle.setTileState("director", "thinking")
+    const generation = ++roundGeneration
     const abort = new AbortController()
     roundAbort = abort
+    const isActiveRound = () =>
+      roundGeneration === generation && roundAbort === abort && !abort.signal.aborted
     const result = await runChairOpening({
       mode: huddle.state.mode,
       roundType: huddle.state.roundType,
@@ -403,18 +416,31 @@ export function TeamHuddleView() {
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
       speakTurn,
-      onEntry: handleEntry,
+      onEntry: (entry) => {
+        if (isActiveRound()) handleEntry(entry)
+      },
       onDirective: (directive) => {
+        if (!isActiveRound()) return
         if (directive.facts.length > 0) huddle.addDiscoveredFacts(directive.facts)
+        if (directive.decisions.length > 0) huddle.addDiscoveredFacts(directive.decisions)
         if (directive.openQuestions.length > 0) huddle.addOpenQuestions(directive.openQuestions)
         if (directive.readyForWrapup) huddle.setReadyForWrapUp(true)
       },
-      onActionItems: applyActionItems,
-      onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
-      onActiveAgent: (agentId) => huddle.setActiveAgent(agentId),
-      onError: (message) => huddle.setError(message),
+      onActionItems: (items) => {
+        if (isActiveRound()) applyActionItems(items)
+      },
+      onTurnState: (agentId, status) => {
+        if (isActiveRound()) huddle.setTileState(agentId, status)
+      },
+      onActiveAgent: (agentId) => {
+        if (isActiveRound()) huddle.setActiveAgent(agentId)
+      },
+      onError: (message) => {
+        if (isActiveRound()) huddle.setError(message)
+      },
       signal: abort.signal,
     })
+    if (!isActiveRound()) return
     if (roundAbort === abort) roundAbort = null
     huddle.setActiveAgent(null)
     huddle.setError(result.error ?? null)
@@ -443,8 +469,11 @@ export function TeamHuddleView() {
     huddle.setStatus("running_turn")
     for (const id of tileIds()) huddle.setTileState(id, "idle")
 
+    const generation = ++roundGeneration
     const abort = new AbortController()
     roundAbort = abort
+    const isActiveRound = () =>
+      roundGeneration === generation && roundAbort === abort && !abort.signal.aborted
     const result = await runDiscoveryBeat({
       mode: huddle.state.mode,
       roundType: huddle.state.roundType,
@@ -460,20 +489,39 @@ export function TeamHuddleView() {
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
       speakTurn,
-      onEntry: handleEntry,
+      onEntry: (entry) => {
+        if (isActiveRound()) handleEntry(entry)
+      },
       onDirective: (directive) => {
+        if (!isActiveRound()) return
         if (directive.facts.length > 0) huddle.addDiscoveredFacts(directive.facts)
+        if (directive.decisions.length > 0) huddle.addDiscoveredFacts(directive.decisions)
         if (directive.openQuestions.length > 0) huddle.addOpenQuestions(directive.openQuestions)
       },
-      onFacts: (facts) => huddle.addDiscoveredFacts(facts),
-      onOpenQuestions: (questions) => huddle.addOpenQuestions(questions),
-      onReadyForWrapUp: (ready) => huddle.setReadyForWrapUp(ready),
-      onActionItems: applyActionItems,
-      onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
-      onActiveAgent: (agentId) => huddle.setActiveAgent(agentId),
-      onError: (message) => huddle.setError(message),
+      onFacts: (facts) => {
+        if (isActiveRound()) huddle.addDiscoveredFacts(facts)
+      },
+      onOpenQuestions: (questions) => {
+        if (isActiveRound()) huddle.addOpenQuestions(questions)
+      },
+      onReadyForWrapUp: (ready) => {
+        if (isActiveRound()) huddle.setReadyForWrapUp(ready)
+      },
+      onActionItems: (items) => {
+        if (isActiveRound()) applyActionItems(items)
+      },
+      onTurnState: (agentId, status) => {
+        if (isActiveRound()) huddle.setTileState(agentId, status)
+      },
+      onActiveAgent: (agentId) => {
+        if (isActiveRound()) huddle.setActiveAgent(agentId)
+      },
+      onError: (message) => {
+        if (isActiveRound()) huddle.setError(message)
+      },
       signal: abort.signal,
     })
+    if (!isActiveRound()) return false
     if (roundAbort === abort) roundAbort = null
     huddle.setActiveAgent(null)
     huddle.setError(result.error ?? null)
@@ -493,8 +541,11 @@ export function TeamHuddleView() {
     huddle.setError(null)
     huddle.setStatus("running_turn")
     for (const id of tileIds()) huddle.setTileState(id, "idle")
+    const generation = ++roundGeneration
     const abort = new AbortController()
     roundAbort = abort
+    const isActiveRound = () =>
+      roundGeneration === generation && roundAbort === abort && !abort.signal.aborted
     const result = await runWrapUpPlan({
       mode: huddle.state.mode,
       roundType: huddle.state.roundType,
@@ -508,13 +559,24 @@ export function TeamHuddleView() {
       audioEnabled: huddle.state.audioEnabled,
       executeTurn: (turn) => executeTurn(turn),
       speakTurn,
-      onEntry: handleEntry,
-      onActionItems: applyActionItems,
-      onTurnState: (agentId, status) => huddle.setTileState(agentId, status),
-      onActiveAgent: (agentId) => huddle.setActiveAgent(agentId),
-      onError: (message) => huddle.setError(message),
+      onEntry: (entry) => {
+        if (isActiveRound()) handleEntry(entry)
+      },
+      onActionItems: (items) => {
+        if (isActiveRound()) applyActionItems(items)
+      },
+      onTurnState: (agentId, status) => {
+        if (isActiveRound()) huddle.setTileState(agentId, status)
+      },
+      onActiveAgent: (agentId) => {
+        if (isActiveRound()) huddle.setActiveAgent(agentId)
+      },
+      onError: (message) => {
+        if (isActiveRound()) huddle.setError(message)
+      },
       signal: abort.signal,
     })
+    if (!isActiveRound()) return
     if (roundAbort === abort) roundAbort = null
     huddle.setActiveAgent(null)
     huddle.setError(result.error ?? null)
@@ -902,7 +964,7 @@ export function TeamHuddleView() {
                               <span class="openbio-huddle-caption-speaker">
                                 {entry().speakerName}
                               </span>
-                              <span class="openbio-huddle-caption-text">{entry().text}</span>
+                              <span class="openbio-huddle-caption-text">{stripHuddleControlDirectives(entry().text)}</span>
                             </>
                           )}
                         </Show>
@@ -1325,12 +1387,12 @@ function HuddleTranscriptRow(props: { entry: HuddleTranscriptEntry; locale: stri
           <VoiceListenButton
             keyId={`huddle-entry:${props.entry.id}`}
             agentId={props.entry.agentId!}
-            text={props.entry.text}
+            text={stripHuddleControlDirectives(props.entry.text)}
             label={language.t("openbio.voice.listenTo", { name: props.entry.speakerName })}
           />
         </Show>
       </div>
-      <div class="openbio-huddle-entry-text">{props.entry.text}</div>
+      <div class="openbio-huddle-entry-text">{stripHuddleControlDirectives(props.entry.text)}</div>
     </article>
   )
 }

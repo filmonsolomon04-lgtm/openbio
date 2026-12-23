@@ -1,4 +1,5 @@
 import { stripOpenDocDirectives } from "./doc-client"
+import { stripHuddleControlDirectives } from "./huddle-directives"
 
 export type VoiceAgent = {
   id: string
@@ -192,7 +193,7 @@ const SPOKEN_STANDALONE_FILE_RE = new RegExp(
 
 export function normalizeBiotechSpeechText(text: string): string {
   if (!text) return ""
-  let value = text
+  let value = stripHuddleControlDirectives(text)
     .replace(/\r\n?/g, "\n")
     .replace(/`/g, "")
     .replace(/\[\[\s*READY_FOR_AGENT\s*\]\]/gi, " ")
@@ -286,7 +287,7 @@ export function normalizeBiotechSpeechText(text: string): string {
 
 export function cleanTextForSpeech(markdown: string): string {
   if (!markdown) return ""
-  let text = stripOpenDocDirectives(markdown).replace(/\r\n?/g, "\n")
+  let text = stripHuddleControlDirectives(stripOpenDocDirectives(markdown)).replace(/\r\n?/g, "\n")
 
   // Fenced code blocks are not useful spoken text; skip them cleanly.
   text = text.replace(/```[\s\S]*?```/g, " ")

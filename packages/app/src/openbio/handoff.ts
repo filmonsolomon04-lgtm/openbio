@@ -7,6 +7,7 @@ import {
   stripReadyForAgentMarker,
 } from "./doc-client"
 import { isPlanFamilyAgent } from "./virtual-team"
+import { stripHuddleControlDirectives } from "./huddle-directives"
 
 export const HANDOFF_TEXT_LIMIT = 24000
 export const AGENT_REVIEW_TEXT_LIMIT = 1200
@@ -70,7 +71,9 @@ export function cleanAssistantText(parts: readonly Part[] | undefined, limit = H
   return clip(
     parts
       .filter((part) => part.type === "text" && !part.synthetic && !part.ignored)
-      .map((part) => (part.type === "text" ? stripOpenDocDirectives(part.text).trim() : ""))
+      .map((part) =>
+        part.type === "text" ? stripHuddleControlDirectives(stripOpenDocDirectives(part.text)).trim() : "",
+      )
       .filter(Boolean)
       .join("\n\n"),
     limit,

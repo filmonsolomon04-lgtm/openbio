@@ -2,6 +2,7 @@ import { createMemo, For, Show } from "solid-js"
 import type { Part as PartType, ToolPart } from "@opencode-ai/sdk/v2"
 import { useLanguage } from "@/context/language"
 import { stripOpenDocDirectives } from "./doc-client"
+import { stripHuddleControlDirectives } from "./huddle-directives"
 import type { ParsedHuddlePromptMessage } from "./huddle-orchestrator"
 import { VirtualTeamAvatar } from "./virtual-team-avatar"
 import { VoiceListenButton } from "./voice-listen-button"
@@ -49,18 +50,22 @@ function taskStatus(part: ToolPart): { key: TaskStatusKey; label: string } {
 function taskFindings(part: ToolPart) {
   if (part.state.status === "completed") {
     const output = part.state.output ?? ""
-    return stripOpenDocDirectives(
-      output
-        .replace(/^<task[^>]*>\s*/i, "")
-        .replace(/<\/task>\s*$/i, "")
-        .replace(/^<summary>[\s\S]*?<\/summary>\s*/i, "")
-        .replace(/^<task_result>\s*/i, "")
-        .replace(/\s*<\/task_result>$/i, "")
-        .trim(),
+    return stripHuddleControlDirectives(
+      stripOpenDocDirectives(
+        output
+          .replace(/^<task[^>]*>\s*/i, "")
+          .replace(/<\/task>\s*$/i, "")
+          .replace(/^<summary>[\s\S]*?<\/summary>\s*/i, "")
+          .replace(/^<task_result>\s*/i, "")
+          .replace(/\s*<\/task_result>$/i, "")
+          .trim(),
+      ),
     )
   }
   if (part.state.status === "error") {
-    return stripOpenDocDirectives(part.state.error.replace(/^Error:\s*/i, "").trim())
+    return stripHuddleControlDirectives(
+      stripOpenDocDirectives(part.state.error.replace(/^Error:\s*/i, "").trim()),
+    )
   }
   return ""
 }
