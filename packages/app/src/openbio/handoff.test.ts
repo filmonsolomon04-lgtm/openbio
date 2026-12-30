@@ -180,8 +180,9 @@ describe("OpenBio handoff limits", () => {
   })
 
   test("truncates oversized Send to Agent memos at a clean line boundary with a trailing note", () => {
+    const count = Math.ceil(HANDOFF_TEXT_LIMIT / 85) + 50
     const oversized = Array.from(
-      { length: 500 },
+      { length: count },
       (_, index) => `Line ${String(index).padStart(4, "0")}: ${"x".repeat(60)} END_LINE_${index}`,
     ).join("\n")
     expect(oversized.length).toBeGreaterThan(HANDOFF_TEXT_LIMIT)

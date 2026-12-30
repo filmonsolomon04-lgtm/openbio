@@ -12,7 +12,7 @@ WS="$HOME/Projects/openbio-workspace"
 PW=$(cat "$WS/.openbio-password" 2>/dev/null || echo "")
 CONFIG="$REPO/openbio/opencode.jsonc"
 
-# Row 1: the opendossier MCP entry exists and is explicitly disabled.
+# Row 1: the opendossier MCP entry exists and is explicitly enabled (M5 Part B).
 config_row=$(python3 - "$CONFIG" <<'PY'
 import json
 import sys
@@ -29,7 +29,7 @@ entry = (config.get("mcp") or {}).get("opendossier")
 if not isinstance(entry, dict):
     print("missing")
     raise SystemExit(0)
-if entry.get("enabled") is not False:
+if entry.get("enabled") is not True:
     print("enabled=%r" % entry.get("enabled"))
     raise SystemExit(0)
 if entry.get("type") not in ("local", "remote"):
@@ -41,13 +41,19 @@ if entry.get("type") == "local" and not isinstance(entry.get("command"), list):
 if entry.get("type") == "remote" and not isinstance(entry.get("url"), str):
     print("missing url")
     raise SystemExit(0)
-print("ok:%s:disabled" % entry["type"])
+if entry.get("type") != "local" or not isinstance(entry.get("command"), list) or entry.get("command") != ["/home/filmon/Projects/opendossier/bin/opendossier-mcp"]:
+    print("command=%r" % entry.get("command"))
+    raise SystemExit(0)
+if entry.get("timeout") != 600000:
+    print("timeout=%r" % entry.get("timeout"))
+    raise SystemExit(0)
+print("ok:%s:enabled" % entry["type"])
 PY
 )
-if [ "$config_row" = "ok:local:disabled" ] || [ "$config_row" = "ok:remote:disabled" ]; then
-  pass "opendossier MCP entry exists and is disabled ($config_row)"
+if [ "$config_row" = "ok:local:enabled" ]; then
+  pass "opendossier MCP entry exists and is enabled ($config_row)"
 else
-  fail "opendossier MCP entry exists and is disabled ($config_row)"
+  fail "opendossier MCP entry exists and is enabled ($config_row)"
 fi
 
 API=""
@@ -72,7 +78,7 @@ else
       OPENBIO_AGENT_JSON="$agents" bun -e '
 import { evaluate, visibleTools } from "./src/permission/index.ts"
 const agents = JSON.parse(process.env.OPENBIO_AGENT_JSON ?? "[]")
-const tool = "opendossier_compile"
+const tool = "opendossier_inspect_study"
 const find = (name) => agents.find((item) => item.name === name)
 const rules = (item) => (Array.isArray(item?.permission) ? item.permission : [])
 const chat = rules(find("chat"))

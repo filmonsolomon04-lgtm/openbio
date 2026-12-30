@@ -270,7 +270,7 @@ else
   fail "all 11 Virtual Team agents are read-only with web lookup and director can delegate only to the 10 specialist IDs ($(tail -n 3 "$TMP/permissions.err" 2>/dev/null | tr '\n' ' '))"
 fi
 
-# Row 4: isolation preserved for chat and disabled opendossier MCP.
+# Row 4: isolation preserved for chat and enabled opendossier MCP (M5 Part B).
 mcp_row=$(
   python3 - "$CONFIG" <<'PY'
 import json
@@ -287,13 +287,13 @@ entry = (config.get("mcp") or {}).get("opendossier")
 if not isinstance(entry, dict):
     print("missing")
     raise SystemExit(0)
-if entry.get("enabled") is not False:
+if entry.get("enabled") is not True:
     print("enabled=%r" % entry.get("enabled"))
     raise SystemExit(0)
 if entry.get("type") not in ("local", "remote"):
     print("type=%r" % entry.get("type"))
     raise SystemExit(0)
-print("ok:%s:disabled" % entry["type"])
+print("ok:%s:enabled" % entry["type"])
 PY
 )
 chat_file="$TMP/chat-permission.json"
@@ -330,13 +330,13 @@ except Exception as error:
 print("ok" if data.get("ok") is True else "; ".join(str(item) for item in (data.get("failures") or [])[:5]))
 PY
   )
-  if [ "$mcp_row" = "ok:local:disabled" ] && [ "$chat_row" = "ok" ]; then
-    pass "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is false"
+  if [ "$mcp_row" = "ok:local:enabled" ] && [ "$chat_row" = "ok" ]; then
+    pass "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is true"
   else
-    fail "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is false (mcp=${mcp_row:-no result}, chat=${chat_row:-no result})"
+    fail "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is true (mcp=${mcp_row:-no result}, chat=${chat_row:-no result})"
   fi
 else
-  fail "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is false (chat evaluator failed)"
+  fail "isolation preserved: chat denies *, webfetch, websearch, and opendossier_compile; mcp.opendossier.enabled is true (chat evaluator failed)"
 fi
 
 # Row 5: live behavioral read-only test and temporary session cleanup.

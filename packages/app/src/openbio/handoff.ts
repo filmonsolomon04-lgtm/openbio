@@ -10,7 +10,7 @@ import {
 import { isPlanFamilyAgent } from "./virtual-team"
 import { stripHuddleControlDirectives } from "./huddle-directives"
 
-export const HANDOFF_TEXT_LIMIT = 24000
+export const HANDOFF_TEXT_LIMIT = 200000
 export const AGENT_REVIEW_TEXT_LIMIT = 1200
 export const HANDOFF_TRUNCATION_NOTE = "\n\n[Truncated due to length limit]"
 

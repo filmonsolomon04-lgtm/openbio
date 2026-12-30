@@ -10,6 +10,7 @@ mkdir -p "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 
 REPO="$HOME/Projects/openbio"
 WS="$HOME/Projects/openbio-workspace"
+export OPENDOSSIER_WORKSPACE_ROOT="${OPENDOSSIER_WORKSPACE_ROOT:-$WS}"
 mkdir -p "$WS"
 
 if [ ! -f "$WS/.openbio-password" ]; then
@@ -77,8 +78,21 @@ done
 stop_existing_ui
 sleep 1
 
+OPENDOSSIER_ENV_OVERRIDE="$(python3 - "$OPENDOSSIER_WORKSPACE_ROOT" <<'PY'
+import json, sys
+print(json.dumps({"mcp": {"opendossier": {
+    "type": "local",
+    "command": ["/home/filmon/Projects/opendossier/bin/opendossier-mcp"],
+    "environment": {"OPENDOSSIER_WORKSPACE_ROOT": sys.argv[1]},
+    "enabled": True,
+    "timeout": 600000,
+}}}))
+PY
+)"
+
 cd "$WS"
 OPENCODE_CONFIG="$REPO/openbio/opencode.jsonc" \
+OPENCODE_CONFIG_CONTENT="$OPENDOSSIER_ENV_OVERRIDE" \
 OPENCODE_SERVER_PASSWORD="$PW" \
   nohup opencode serve --port 4096 --hostname 127.0.0.1 --cors http://127.0.0.1:4444 > "$WS/server.log" 2>&1 &
 echo $! > "$WS/server.pid"
