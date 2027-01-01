@@ -34,7 +34,7 @@ const DIRECTIVE_MARKER_RE = new RegExp(`(^|[^A-Za-z0-9_-])(${MARKER_BODY})`, "gi
 const ANY_DIRECTIVE_RE = new RegExp(MARKER_BODY, "gi")
 
 export const WRAP_UP_PLAN_MARKER = "[[WRAP_UP_PLAN]]"
-const WRAP_UP_PLAN_RE = /\[\[\s*WRAP_UP_PLAN\s*\]\]/gi
+const WRAP_UP_PLAN_RE = /\[\s*\[\s*WRAP_UP_PLAN\s*\]\s*\]/gi
 
 export function hasWrapUpPlanMarker(text: string): boolean {
   if (!text) return false

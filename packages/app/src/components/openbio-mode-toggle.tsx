@@ -10,6 +10,7 @@ import {
   type HandoffLabels,
 } from "@/openbio/handoff"
 import type { OpenBioMode, OpenBioPairController } from "@/openbio/pair"
+import { OpenBioUploadButton } from "@/openbio/upload-button"
 import { isPlanFamilyAgent } from "@/openbio/virtual-team"
 
 const MODES = [
@@ -103,7 +104,10 @@ export function OpenBioModeToggle(props: { controller: OpenBioPairController }) 
           }}
         </For>
       </div>
-      <div class="inline-flex items-center gap-1">
+      <div class="inline-flex min-w-0 items-center gap-1">
+        <Show when={props.controller.mode() !== "chat"}>
+          <OpenBioUploadButton />
+        </Show>
         <Show when={agentSessionID() && hasAgentSummary()}>
           <ButtonV2
             data-action="openbio-pull-agent-summary"

@@ -14,6 +14,12 @@ import {
   recordAuditEntry,
   type AuditChangeInput,
 } from "./audit/audit-service";
+import {
+  MAX_UPLOAD_FILE_BYTES,
+  MAX_UPLOAD_FILES,
+  saveWorkspaceUploads,
+  UploadServiceError,
+} from "./upload/upload-service";
 
 const distDir = path.resolve(import.meta.dir, "../packages/app/dist");
 const pwFile = path.join(process.env.HOME || "", "Projects/openbio-workspace/.openbio-password");
@@ -78,6 +84,137 @@ function docErrorResponse(error: unknown): Response {
   }
   const message = error instanceof Error ? error.message : String(error);
   return jsonResponse({ error: "internal_error", message }, 500);
+}
+
+function uploadErrorResponse(error: unknown): Response {
+  if (error instanceof UploadServiceError) {
+    return jsonResponse(
+      { ok: false, ...error.details, error: error.code, message: error.message },
+      error.status,
+    );
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return jsonResponse({ ok: false, error: "internal_error", message }, 500);
+}
+
+const maxUploadRequestBytes =
+  MAX_UPLOAD_FILES * MAX_UPLOAD_FILE_BYTES + 10 * 1024 * 1024;
+
+async function handleUploadRequest(req: Request): Promise<Response> {
+  const lengthHeader = req.headers.get("content-length");
+  if (lengthHeader) {
+    const declared = Number(lengthHeader);
+    if (Number.isFinite(declared) && declared > maxUploadRequestBytes) {
+      return jsonResponse(
+        { ok: false, error: "request_too_large", message: "Upload request is too large" },
+        413,
+      );
+    }
+  }
+
+  const contentType = req.headers.get("content-type") || "";
+  if (normalizeContentType(contentType) !== "multipart/form-data") {
+    return jsonResponse(
+      { ok: false, error: "invalid_content_type", message: "multipart/form-data is required" },
+      400,
+    );
+  }
+
+  let raw: Uint8Array;
+  try {
+    raw = new Uint8Array(await req.arrayBuffer());
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_body", message: "Unable to read request body" }, 400);
+  }
+  if (raw.byteLength > maxUploadRequestBytes) {
+    return jsonResponse(
+      { ok: false, error: "request_too_large", message: "Upload request is too large" },
+      413,
+    );
+  }
+
+  let form: FormData;
+  try {
+    const formRequest = new Request("http://127.0.0.1:4444/api/openbio/upload", {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body: raw,
+    });
+    form = await formRequest.formData();
+  } catch {
+    return jsonResponse(
+      { ok: false, error: "invalid_multipart", message: "Invalid multipart form data" },
+      400,
+    );
+  }
+
+  const dir = form.get("dir");
+  if (typeof dir !== "string") {
+    return jsonResponse(
+      { ok: false, error: "invalid_workspace", message: "multipart field 'dir' is required" },
+      400,
+    );
+  }
+  const subdir = form.get("subdir");
+  if (subdir !== null && subdir !== undefined && typeof subdir !== "string") {
+    return jsonResponse(
+      { ok: false, error: "invalid_subdir", message: "multipart field 'subdir' must be a string" },
+      400,
+    );
+  }
+
+  const entries = form.getAll("files");
+  if (entries.length === 0) {
+    return jsonResponse(
+      { ok: false, error: "no_files", message: "multipart field 'files' requires at least one file" },
+      400,
+    );
+  }
+  if (entries.length > MAX_UPLOAD_FILES) {
+    return jsonResponse(
+      { ok: false, error: "too_many_files", message: `At most ${MAX_UPLOAD_FILES} files are allowed` },
+      400,
+    );
+  }
+
+  const files: Array<{ name: string; data: Uint8Array }> = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry === "string" || typeof entry.arrayBuffer !== "function") {
+      return jsonResponse(
+        { ok: false, error: "invalid_file", message: "multipart field 'files' must contain files" },
+        400,
+      );
+    }
+    if (entry.size > MAX_UPLOAD_FILE_BYTES) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "file_too_large",
+          message: `File exceeds maximum size of ${MAX_UPLOAD_FILE_BYTES} bytes`,
+        },
+        413,
+      );
+    }
+    const data = new Uint8Array(await entry.arrayBuffer());
+    if (data.byteLength > MAX_UPLOAD_FILE_BYTES) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "file_too_large",
+          message: `File exceeds maximum size of ${MAX_UPLOAD_FILE_BYTES} bytes`,
+        },
+        413,
+      );
+    }
+    files.push({ name: entry.name, data });
+  }
+
+  try {
+    const result = saveWorkspaceUploads({ dir, subdir: typeof subdir === "string" ? subdir : "", files });
+    return jsonResponse({ ok: true, uploaded: result.uploaded });
+  } catch (error) {
+    return uploadErrorResponse(error);
+  }
 }
 
 function docRawFilename(filePath: string): string {
@@ -481,6 +618,25 @@ Bun.serve({
 
     if (isAuditRequestPath(url.pathname)) {
       return handleAuditRequest(req, url);
+    }
+
+    if (url.pathname === "/api/openbio/upload") {
+      const origin = req.headers.get("origin");
+      if (
+        origin &&
+        origin !== "http://127.0.0.1:4444" &&
+        origin !== "http://localhost:4444"
+      ) {
+        return jsonResponse({ ok: false, error: "Forbidden" }, 403);
+      }
+      if (req.method !== "POST") {
+        return jsonResponse(
+          { ok: false, error: "method_not_allowed", message: "Method not allowed" },
+          405,
+          { Allow: "POST" },
+        );
+      }
+      return handleUploadRequest(req);
     }
 
     if (url.pathname.startsWith("/api/openbio/doc/")) {

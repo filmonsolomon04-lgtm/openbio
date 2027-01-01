@@ -271,11 +271,11 @@ export function formatPdfPromptBridge(input: {
 const OPEN_DOC_DIRECTIVE_RE = /\[\[\s*OPEN_DOC\s*:\s*([^\]\r\n]*?)\s*\]\]/gi
 const OPEN_DOC_STRIP_RE = /\[\[\s*OPEN_DOC\s*:[^\]\r\n]*?\]\]/gi
 export const READY_FOR_AGENT_MARKER = "[[READY_FOR_AGENT]]"
-const READY_FOR_AGENT_RE = /\[\[\s*READY_FOR_AGENT\s*\]\]/gi
+const READY_FOR_AGENT_RE = /\[\s*\[\s*READY_FOR_AGENT\s*\]\s*\]/gi
 export const OPEN_AUDIT_MARKER = "[[OPEN_AUDIT]]"
-const OPEN_AUDIT_RE = /\[\[\s*OPEN_AUDIT\s*\]\]/gi
+const OPEN_AUDIT_RE = /\[\s*\[\s*OPEN_AUDIT\s*\]\s*\]/gi
 export const WRAP_UP_PLAN_MARKER = "[[WRAP_UP_PLAN]]"
-const WRAP_UP_PLAN_RE = /\[\[\s*WRAP_UP_PLAN\s*\]\]/gi
+const WRAP_UP_PLAN_RE = /\[\s*\[\s*WRAP_UP_PLAN\s*\]\s*\]/gi
 
 export function hasOpenAuditMarker(text: string): boolean {
   if (!text) return false

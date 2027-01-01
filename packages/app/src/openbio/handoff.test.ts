@@ -125,6 +125,24 @@ describe("shouldShowPlanToAgentButton", () => {
     ).toBe(actionablePlanBody)
   })
 
+  test("treats spaced READY_FOR_AGENT markers as actionable and strips them from assistant text", () => {
+    for (const marker of ["[ [READY_FOR_AGENT] ]", "[[ READY_FOR_AGENT ]]", "[ [ READY_FOR_AGENT ] ]"]) {
+      const raw = `${actionablePlanBody}\n\n${marker}`
+      expect(
+        shouldShowPlanToAgentButton({
+          completed: true,
+          isFinalReply: true,
+          rawText: raw,
+          text: `${actionablePlanBody}\n\n${marker}`,
+        }),
+      ).toBe(true)
+      expect(
+        cleanAssistantText([{ type: "text", text: raw }] as unknown as Part[]),
+      ).toBe(actionablePlanBody)
+      expect(formatPlanToAgentPrompt(raw, labels)).toBe(`${labels.planToAgentPrefix}\n\n${actionablePlanBody}`)
+    }
+  })
+
   test("hides Send to Agent for Q&A, lookups, and open-file replies without [[READY_FOR_AGENT]]", () => {
     expect(
       shouldShowPlanToAgentButton({

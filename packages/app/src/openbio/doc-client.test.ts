@@ -3,11 +3,13 @@ import {
   createAutoOpenDocTracker,
   extractOpenDocDirectives,
   formatPdfPromptBridge,
+  hasOpenAuditMarker,
   hasReadyForAgentMarker,
   isArchivedDocPath,
   parseDocContextMessage,
   READY_FOR_AGENT_MARKER,
   resolveRequestedPdfPath,
+  stripOpenAuditMarker,
   stripOpenDocDirectives,
   stripReadyForAgentMarker,
   wrapMessageWithDocContext,
@@ -101,6 +103,37 @@ describe("READY_FOR_AGENT marker helpers", () => {
     expect(stripOpenDocDirectives("Opened [[OPEN_DOC: drafts/a.pdf]] [[READY_FOR_AGENT]]")).toBe(
       "Opened",
     )
+  })
+
+  test("tolerates optional whitespace inside spaced marker brackets", () => {
+    const variants = [
+      "[[READY_FOR_AGENT]]",
+      "[ [READY_FOR_AGENT] ]",
+      "[[ READY_FOR_AGENT ]]",
+      "[ [ READY_FOR_AGENT ] ]",
+      "[[\tREADY_FOR_AGENT\t]]",
+    ]
+    for (const marker of variants) {
+      const text = `Plan step one.\n${marker}`
+      expect(hasReadyForAgentMarker(text)).toBe(true)
+      expect(stripReadyForAgentMarker(text).trim()).toBe("Plan step one.")
+      expect(stripOpenDocDirectives(text)).toBe("Plan step one.")
+    }
+  })
+})
+
+describe("OPEN_AUDIT and WRAP_UP_PLAN spaced marker helpers", () => {
+  test("tolerates optional whitespace inside marker brackets and strips cleanly", () => {
+    for (const marker of ["[[OPEN_AUDIT]]", "[ [OPEN_AUDIT] ]", "[[ OPEN_AUDIT ]]"]) {
+      const text = `I've opened the Audit Trail panel. ${marker}`
+      expect(hasOpenAuditMarker(text)).toBe(true)
+      expect(stripOpenAuditMarker(text).trim()).toBe("I've opened the Audit Trail panel.")
+      expect(stripOpenDocDirectives(text)).toBe("I've opened the Audit Trail panel.")
+    }
+    for (const marker of ["[[WRAP_UP_PLAN]]", "[ [WRAP_UP_PLAN] ]", "[[ WRAP_UP_PLAN ]]"]) {
+      const text = `Draft plan ready. ${marker}`
+      expect(stripOpenDocDirectives(text)).toBe("Draft plan ready.")
+    }
   })
 })
 

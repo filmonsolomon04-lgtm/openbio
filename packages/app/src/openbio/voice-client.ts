@@ -270,9 +270,9 @@ export function normalizeBiotechSpeechText(text: string): string {
   if (!text) return ""
   let value = stripHuddleControlDirectives(text)
     .replace(/\[\[\s*OPEN_DOC\s*:[^\]\r\n]*?\]\]/gi, " ")
-    .replace(/\[\[\s*READY_FOR_AGENT\s*\]\]/gi, " ")
-    .replace(/\[\[\s*OPEN_AUDIT\s*\]\]/gi, " ")
-    .replace(/\[\[\s*WRAP_UP_PLAN\s*\]\]/gi, " ")
+    .replace(/\[\s*\[\s*READY_FOR_AGENT\s*\]\s*\]/gi, " ")
+    .replace(/\[\s*\[\s*OPEN_AUDIT\s*\]\s*\]/gi, " ")
+    .replace(/\[\s*\[\s*WRAP_UP_PLAN\s*\]\s*\]/gi, " ")
     .replace(/\r\n?/g, "\n")
     .replace(/`/g, "")
     .replace(/\bNo\.\s*(?=[0-9A-Z])/gi, "number ")

@@ -195,6 +195,12 @@ describe("OPEN_AUDIT marker handling", () => {
     expect(hasOpenAuditMarker("No marker here.")).toBe(false)
     expect(stripOpenAuditMarker(text)).toBe("I've opened the Audit Trail panel for you. ")
     expect(stripOpenDocDirectives(text).trim()).toBe("I've opened the Audit Trail panel for you.")
+    for (const spaced of ["[ [OPEN_AUDIT] ]", "[[ OPEN_AUDIT ]]", "[[ OPEN_AUDIT ] ]"]) {
+      const variant = `I've opened the Audit Trail panel for you. ${spaced}`
+      expect(hasOpenAuditMarker(variant)).toBe(true)
+      expect(stripOpenAuditMarker(variant).trim()).toBe("I've opened the Audit Trail panel for you.")
+      expect(stripOpenDocDirectives(variant).trim()).toBe("I've opened the Audit Trail panel for you.")
+    }
   })
 
   test("opens the Audit Trail once for an Agent reply and never in Chat mode", () => {

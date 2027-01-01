@@ -1794,6 +1794,12 @@ describe("VT4.11 minutes cleanup, WRAP_UP_PLAN marker, and streaming turn metada
   test("detects and strips WRAP_UP_PLAN and auto-triggers only once per turn", () => {
     expect(WRAP_UP_PLAN_MARKER).toBe("[[WRAP_UP_PLAN]]")
     expect(hasWrapUpPlanMarker("We can write that up. [[WRAP_UP_PLAN]]")).toBe(true)
+    for (const spaced of ["[ [WRAP_UP_PLAN] ]", "[[ WRAP_UP_PLAN ]]", "[[ WRAP_UP_PLAN ] ]"]) {
+      expect(hasWrapUpPlanMarker(`We can write that up. ${spaced}`)).toBe(true)
+      expect(stripWrapUpPlanMarker(`We can write that up. ${spaced}`).trim()).toBe(
+        "We can write that up.",
+      )
+    }
     expect(hasWrapUpPlanMarker("We can write that up.")).toBe(false)
     expect(stripWrapUpPlanMarker("We can write that up. [[WRAP_UP_PLAN]]").trim()).toBe(
       "We can write that up.",
