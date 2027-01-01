@@ -35,7 +35,19 @@ os.environ["HF_DATASETS_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 VOICE_DIR = Path(__file__).resolve().parent
-MODELS_DIR = VOICE_DIR / "models"
+
+
+def _models_dir() -> Path:
+    explicit = os.environ.get("OPENBIO_VOICE_MODELS_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    cache = os.environ.get("OPENBIO_VOICE_CACHE_DIR", "").strip()
+    if cache:
+        return (Path(cache).expanduser().resolve() / "models")
+    return VOICE_DIR / "models"
+
+
+MODELS_DIR = _models_dir()
 KOKORO_DIR = MODELS_DIR / "kokoro"
 PIPER_DIR = MODELS_DIR / "piper"
 WHISPER_DIR = MODELS_DIR / "whisper"

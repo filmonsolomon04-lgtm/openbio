@@ -4,6 +4,7 @@ node_modules
 .sst
 .env
 .env.local
+openbio/docker/.env
 .idea
 .vscode
 .codex

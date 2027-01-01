@@ -1,0 +1,49 @@
+services:
+  openbio:
+    build:
+      context: ../..
+      dockerfile: openbio/docker/Dockerfile
+    image: openbio-beta:local
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}
+      OPENBIO_WORKSPACE_ROOT: /workspace
+      OPENBIO_BIND_HOST: 0.0.0.0
+      OPENBIO_PUBLIC_ORIGINS: ${OPENBIO_PUBLIC_ORIGINS:-https://openbio.zahailabs.com}
+      OPENBIO_VOICE_CACHE_DIR: /data/voice-cache
+      OPENBIO_VOICE_MODELS_DIR: /data/voice-cache/models
+      HF_HOME: /data/voice-cache/models/hf
+    volumes:
+      - ${OPENBIO_BETA_WORKSPACE:-./workspace}:/workspace
+      - openbio-beta-store:/data/openbio-store
+      - openbio-beta-voice-cache:/data/voice-cache
+    ports:
+      - "127.0.0.1:4445:4444"
+    networks:
+      - openbio-net
+    stop_grace_period: 20s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - openbio
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - openbio-net
+
+volumes:
+  openbio-beta-store:
+  openbio-beta-voice-cache:
+
+networks:
+  openbio-net:
+    driver: bridge

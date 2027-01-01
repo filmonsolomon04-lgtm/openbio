@@ -10,3 +10,9 @@ node_modules
 **/.turbo
 **/.vite
 **/coverage
+openbio/docker/.env
+openbio/voice/models
+openbio/voice/.venv
+openbio/voice/.cache
+openbio/voice/tmp
+openbio/voice/__pycache__

@@ -22,10 +22,49 @@ import {
 } from "./upload/upload-service";
 
 const distDir = path.resolve(import.meta.dir, "../packages/app/dist");
-const pwFile = path.join(process.env.HOME || "", "Projects/openbio-workspace/.openbio-password");
-const password = fs.readFileSync(pwFile, "utf8").trim();
-const expectedAuth = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
+const pwFile =
+  process.env.OPENBIO_PASSWORD_FILE ||
+  path.join(process.env.HOME || "", "Projects/openbio-workspace/.openbio-password");
+const password = (process.env.OPENCODE_SERVER_PASSWORD || "").trim() || fs.readFileSync(pwFile, "utf8").trim();
+const username = (process.env.OPENCODE_SERVER_USERNAME || "opencode").trim() || "opencode";
+const expectedAuth = "Basic " + Buffer.from(`${username}:${password}`).toString("base64");
 const backend = "http://127.0.0.1:4096";
+const bindHost = (process.env.OPENBIO_BIND_HOST || "127.0.0.1").trim() || "127.0.0.1";
+
+const localAllowedOrigins = new Set(["http://127.0.0.1:4444", "http://localhost:4444"]);
+
+function normalizeOrigin(raw: string): string | undefined {
+  const value = raw.trim();
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    return url.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+const publicAllowedOrigins = new Set(
+  (process.env.OPENBIO_PUBLIC_ORIGINS || "")
+    .split(",")
+    .map(normalizeOrigin)
+    .filter((origin): origin is string => Boolean(origin)),
+);
+
+function isAllowedOrigin(origin: string | null, host?: string | null): boolean {
+  if (!origin) return true;
+  if (localAllowedOrigins.has(origin)) return true;
+  if (publicAllowedOrigins.has(origin)) return true;
+  if (host) {
+    try {
+      if (new URL(origin).host === host) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 function positiveIntEnv(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -480,12 +519,7 @@ function isAuditRequestPath(pathname: string): boolean {
 
 async function handleAuditRequest(req: Request, url: URL): Promise<Response> {
   try {
-    const origin = req.headers.get("origin");
-    if (
-      origin &&
-      origin !== "http://127.0.0.1:4444" &&
-      origin !== "http://localhost:4444"
-    ) {
+    if (!isAllowedOrigin(req.headers.get("origin"), req.headers.get("host"))) {
       return jsonResponse({ error: "forbidden", message: "Forbidden" }, 403);
     }
     if (req.method === "DELETE" || req.method === "PUT" || req.method === "PATCH") {
@@ -596,11 +630,50 @@ async function handleAuditRequest(req: Request, url: URL): Promise<Response> {
   }
 }
 
-Bun.serve({
-  hostname: "127.0.0.1",
+type WebSocketProxyData = {
+  targetUrl: string;
+  authorization: string;
+  origin?: string;
+  protocols: string[];
+  upstream?: WebSocket;
+  queue: Array<string | Uint8Array>;
+  closed: boolean;
+};
+
+function parseWebSocketProtocols(value: string | null): string[] {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function websocketTarget(url: URL): string {
+  const target = new URL(url.pathname + url.search, backend);
+  if (target.protocol === "http:") target.protocol = "ws:";
+  if (target.protocol === "https:") target.protocol = "wss:";
+  return target.toString();
+}
+
+function forwardWebSocketClientFrame(ws: Bun.ServerWebSocket<WebSocketProxyData>, frame: string | Uint8Array) {
+  const data = ws.data;
+  const upstream = data.upstream;
+  if (upstream && upstream.readyState === WebSocket.OPEN) {
+    try {
+      upstream.send(frame);
+    } catch {
+      // Ignore frames racing with upstream close.
+    }
+    return;
+  }
+  if (data.queue.length < 256) data.queue.push(frame);
+}
+
+Bun.serve<WebSocketProxyData>({
+  hostname: bindHost,
   port: 4444,
   idleTimeout: 0,
-  async fetch(req) {
+  async fetch(req, server) {
     const url = new URL(req.url);
     if (req.headers.get("authorization") !== expectedAuth) {
       if (isAuditRequestPath(url.pathname)) {
@@ -616,17 +689,31 @@ Bun.serve({
       });
     }
 
+    if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      const origin = req.headers.get("origin");
+      if (!isAllowedOrigin(origin, req.headers.get("host"))) {
+        return jsonResponse({ error: "forbidden", message: "Forbidden" }, 403);
+      }
+      const upgraded = server.upgrade(req, {
+        data: {
+          targetUrl: websocketTarget(url),
+          authorization: expectedAuth,
+          origin: origin || undefined,
+          protocols: parseWebSocketProtocols(req.headers.get("sec-websocket-protocol")),
+          queue: [],
+          closed: false,
+        },
+      });
+      if (upgraded) return;
+      return new Response("WebSocket upgrade failed", { status: 400 });
+    }
+
     if (isAuditRequestPath(url.pathname)) {
       return handleAuditRequest(req, url);
     }
 
     if (url.pathname === "/api/openbio/upload") {
-      const origin = req.headers.get("origin");
-      if (
-        origin &&
-        origin !== "http://127.0.0.1:4444" &&
-        origin !== "http://localhost:4444"
-      ) {
+      if (!isAllowedOrigin(req.headers.get("origin"), req.headers.get("host"))) {
         return jsonResponse({ ok: false, error: "Forbidden" }, 403);
       }
       if (req.method !== "POST") {
@@ -640,12 +727,7 @@ Bun.serve({
     }
 
     if (url.pathname.startsWith("/api/openbio/doc/")) {
-      const origin = req.headers.get("origin");
-      if (
-        origin &&
-        origin !== "http://127.0.0.1:4444" &&
-        origin !== "http://localhost:4444"
-      ) {
+      if (!isAllowedOrigin(req.headers.get("origin"), req.headers.get("host"))) {
         return jsonResponse({ error: "forbidden", message: "Forbidden" }, 403);
       }
       if (req.headers.get("x-openbio-doc") !== "1") {
@@ -709,12 +791,7 @@ Bun.serve({
     }
 
     if (url.pathname.startsWith("/api/openbio/voice/")) {
-      const origin = req.headers.get("origin");
-      if (
-        origin &&
-        origin !== "http://127.0.0.1:4444" &&
-        origin !== "http://localhost:4444"
-      ) {
+      if (!isAllowedOrigin(req.headers.get("origin"), req.headers.get("host"))) {
         return jsonResponse({ ok: false, error: "Forbidden" }, 403);
       }
       if (req.method === "POST" && req.headers.get("x-openbio-voice") !== "1") {
@@ -788,6 +865,83 @@ Bun.serve({
       headers: outHeaders,
     });
   },
+  websocket: {
+    open(ws) {
+      const data = ws.data;
+      const headers: Record<string, string> = { Authorization: data.authorization };
+      if (data.origin) headers.Origin = data.origin;
+      const upstream = new WebSocket(data.targetUrl, {
+        headers,
+        ...(data.protocols.length > 0 ? { protocols: data.protocols } : {}),
+      });
+      data.upstream = upstream;
+      upstream.addEventListener("open", () => {
+        for (const frame of data.queue.splice(0)) {
+          try {
+            upstream.send(frame);
+          } catch {
+            break;
+          }
+        }
+      });
+      upstream.addEventListener("message", (event) => {
+        if (data.closed) return;
+        try {
+          const payload = event.data;
+          if (typeof payload === "string") {
+            ws.send(payload);
+          } else if (payload instanceof ArrayBuffer) {
+            ws.send(new Uint8Array(payload));
+          } else if (ArrayBuffer.isView(payload)) {
+            ws.send(new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength));
+          } else {
+            ws.send(payload as string);
+          }
+        } catch {
+          // Client disconnected while forwarding upstream data.
+        }
+      });
+      upstream.addEventListener("close", (event) => {
+        data.closed = true;
+        try {
+          ws.close(event.code && event.code !== 1005 ? event.code : 1000, event.reason || "");
+        } catch {
+          try {
+            ws.close();
+          } catch {
+            // Already closed.
+          }
+        }
+      });
+      upstream.addEventListener("error", () => {
+        data.closed = true;
+        try {
+          ws.close(1011, "Upstream WebSocket error");
+        } catch {
+          // Already closed.
+        }
+      });
+    },
+    message(ws, message) {
+      const frame = typeof message === "string" ? message : new Uint8Array(message);
+      forwardWebSocketClientFrame(ws, frame);
+    },
+    close(ws, code, reason) {
+      const data = ws.data;
+      data.closed = true;
+      const upstream = data.upstream;
+      if (!upstream) return;
+      try {
+        upstream.close(code && code !== 1005 ? code : 1000, reason || "");
+      } catch {
+        try {
+          upstream.close();
+        } catch {
+          // Already closed.
+        }
+      }
+    },
+  },
 });
 
-console.log("OpenBio UI + proxy listening on http://127.0.0.1:4444");
+console.log(`OpenBio UI + proxy listening on http://${bindHost}:4444`);

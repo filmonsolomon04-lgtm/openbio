@@ -76,8 +76,19 @@ export class VoiceRequestError extends Error {
 const VOICE_DIR = import.meta.dir;
 const ENGINE_PATH = path.join(VOICE_DIR, "engine.py");
 const PYTHON_PATH = path.join(VOICE_DIR, ".venv", "bin", "python");
-const MODELS_DIR = path.join(VOICE_DIR, "models");
-const TMP_DIR = path.join(VOICE_DIR, "tmp");
+const VOICE_CACHE_DIR = process.env.OPENBIO_VOICE_CACHE_DIR
+  ? path.resolve(process.env.OPENBIO_VOICE_CACHE_DIR)
+  : undefined;
+const MODELS_DIR = process.env.OPENBIO_VOICE_MODELS_DIR
+  ? path.resolve(process.env.OPENBIO_VOICE_MODELS_DIR)
+  : VOICE_CACHE_DIR
+    ? path.join(VOICE_CACHE_DIR, "models")
+    : path.join(VOICE_DIR, "models");
+const TMP_DIR = process.env.OPENBIO_VOICE_TMP_DIR
+  ? path.resolve(process.env.OPENBIO_VOICE_TMP_DIR)
+  : VOICE_CACHE_DIR
+    ? path.join(VOICE_CACHE_DIR, "tmp")
+    : path.join(VOICE_DIR, "tmp");
 const VOICES_JSON = path.join(VOICE_DIR, "voices.json");
 
 const SAFE_AUDIO_EXTENSIONS = new Set([".wav", ".mp3", ".m4a", ".mp4", ".webm", ".ogg"]);
